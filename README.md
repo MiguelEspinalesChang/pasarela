@@ -45,7 +45,7 @@ python3 -m venv ~/Library/Application\ Support/Pasarela/venv
 ~/Library/Application\ Support/Pasarela/venv/bin/pip install pyusb
 ```
 
-Pasarela looks for Python in that virtual environment first, then in the Homebrew and system locations. If something is missing, the app shows these same commands.
+Pasarela looks for Python in that virtual environment first, then in the Homebrew and system locations. The app stays small: it does not bundle or download any of these. When it opens, it checks the Mac. If everything is there, it starts normally. If something is missing, it lists exactly what (Homebrew, Python 3, libusb or pyusb) and shows only the commands this Mac needs, in order, ready to copy.
 
 ## Usage
 
@@ -102,7 +102,7 @@ npm run build                             # type-check and build the frontend
 npm run tauri build    # produces Pasarela.app and a .dmg in src-tauri/target/release/bundle
 ```
 
-The app is not signed or notarized. On another Mac, open it the first time with **right-click → Open**, or run `xattr -dr com.apple.quarantine Pasarela.app`.
+Pasarela is not distributed through the App Store and is not notarized by Apple, so macOS shows **"Pasarela.app" Not Opened** the first time. To open it, click **Done**, then go to **System Settings → Privacy & Security**, scroll down to the message about Pasarela and click **Open Anyway**. You can also run `xattr -dr com.apple.quarantine Pasarela.app` once.
 
 ## How it works
 

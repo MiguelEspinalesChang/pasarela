@@ -457,6 +457,25 @@ class WatcherTests(unittest.TestCase):
         self.assertEqual([e["items"] for e in rec.of("devices")], [[], a, []])
 
 
+class RequirementReportTests(unittest.TestCase):
+    def test_everything_present_is_ok(self):
+        report = dbi.requirement_report(pyusb_available=True, libusb_path="/opt/homebrew/lib/libusb-1.0.dylib")
+
+        self.assertEqual(report, {"ok": True, "missing": []})
+
+    def test_lists_every_missing_piece_not_only_the_first(self):
+        report = dbi.requirement_report(pyusb_available=False, libusb_path=None)
+
+        self.assertFalse(report["ok"])
+        self.assertEqual(report["missing"], ["pyusb", "libusb"])
+        self.assertEqual(report["message"], "Missing: pyusb, libusb")
+
+    def test_only_libusb_missing(self):
+        report = dbi.requirement_report(pyusb_available=True, libusb_path=None)
+
+        self.assertEqual(report["missing"], ["libusb"])
+
+
 class EmitTests(unittest.TestCase):
     def test_emit_writes_one_json_line(self):
         out = io.StringIO()

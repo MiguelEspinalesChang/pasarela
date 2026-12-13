@@ -50,15 +50,25 @@ pub async fn check_environment(app: AppHandle) -> Result<EnvStatus, String> {
                     python: Some(version),
                     message: None,
                     hint: None,
+                    missing: Vec::new(),
                 }
             }
-            Err(message) => {
+            Err(diagnosis) => {
                 *app.state::<AppState>().env.lock().unwrap() = None;
+                emit_log(
+                    &app,
+                    format!(
+                        "Missing requirements: {} ({})",
+                        diagnosis.plan.missing.join(", "),
+                        diagnosis.message
+                    ),
+                );
                 EnvStatus {
                     ok: false,
                     python: None,
-                    message: Some(message),
-                    hint: Some(python::INSTALL_HINT.to_string()),
+                    message: Some(diagnosis.message),
+                    hint: Some(diagnosis.plan.hint),
+                    missing: diagnosis.plan.missing,
                 }
             }
         };

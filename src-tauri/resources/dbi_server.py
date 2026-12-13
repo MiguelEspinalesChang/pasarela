@@ -561,24 +561,48 @@ def wait_for_files(stream, emit_fn: Emit) -> Optional[Dict[str, str]]:
 # --- Entry points -----------------------------------------------------------------
 
 
+def requirement_report(pyusb_available: bool, libusb_path: Optional[str]) -> dict:
+    """What this python is missing to run the adapter. Lists every gap, not just the first."""
+    missing = []
+    if not pyusb_available:
+        missing.append("pyusb")
+    if libusb_path is None:
+        missing.append("libusb")
+    if missing:
+        return {"ok": False, "missing": missing, "message": "Missing: " + ", ".join(missing)}
+    return {"ok": True, "missing": []}
+
+
+def find_libusb() -> Optional[str]:
+    """Path of a loadable libusb, checked without pyusb so both gaps can be reported."""
+    import ctypes
+    import ctypes.util
+
+    for path in [*LIBUSB_CANDIDATES, ctypes.util.find_library("usb-1.0")]:
+        if not path:
+            continue
+        try:
+            ctypes.CDLL(path)
+        except OSError:
+            continue
+        return path
+    return None
+
+
 def main_check() -> int:
-    try:
-        _backend, path = load_backend()
-    except RuntimeError as exc:
-        print(json.dumps({"ok": False, "message": str(exc)}), flush=True)
-        return 1
-    print(
-        json.dumps(
-            {
-                "ok": True,
-                "python": platform.python_version(),
-                "arch": platform.machine(),
-                "libusb": path,
-            }
-        ),
-        flush=True,
-    )
-    return 0
+    import importlib.util
+
+    report = requirement_report(importlib.util.find_spec("usb") is not None, find_libusb())
+    if report["ok"]:
+        # Both pieces exist: confirm pyusb can actually drive this libusb.
+        try:
+            _backend, path = load_backend()
+        except RuntimeError as exc:
+            report = {"ok": False, "missing": ["libusb"], "message": str(exc)}
+        else:
+            report.update(python=platform.python_version(), arch=platform.machine(), libusb=path)
+    print(json.dumps(report), flush=True)
+    return 0 if report["ok"] else 1
 
 
 def main_watch() -> int:

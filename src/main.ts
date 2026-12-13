@@ -152,6 +152,10 @@ function renderEnv() {
   const banner = $("env-banner");
   banner.classList.toggle("hidden", !env || env.ok);
   if (env && !env.ok) {
+    const missing = env.missing ?? [];
+    $("env-title").textContent = missing.length
+      ? `To run Pasarela, install: ${missing.join(", ")}`
+      : "Pasarela needs a few things to run";
     $("env-message").textContent = env.message ?? "";
     $("env-hint").textContent = env.hint ?? "";
   }
