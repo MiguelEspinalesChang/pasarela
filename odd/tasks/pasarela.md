@@ -16,15 +16,15 @@ Full specification: `../PASARELA.md` (sections referenced as §N).
 
 ## Tasks
 
-| ID  | Specs | Route  | Status                                   | Evidence |
-| --- | ----- | ------ | ---------------------------------------- | -------- |
-| T1  | S1    | inline | done                                     | c6c0aec; `npm run build` OK |
-| T2  | S2    | inline | done                                     | 8a5e2b1; 26 unittest OK; `--check`/`--watch`/serve smoke on real libusb |
-| T3  | S4    | inline | adapter done; Rust side written, uncompiled | 8a5e2b1 (watcher tests) |
-| T4  | S3    | inline | written, blocked: Rust toolchain missing | `src-tauri/src/files.rs` (uncommitted) |
-| T5  | S5    | inline | written, blocked: Rust toolchain missing | `src-tauri/src/{lib,commands,backend,python}.rs` (uncommitted) |
-| T6  | S6    | inline | done (UI), pending integration with T5   | 5572391; `npm run build` OK |
-| T7  | S7    | inline | pending: needs Rust + console hardware    | icons generated |
+| ID  | Specs | Route  | Status | Evidence |
+| --- | ----- | ------ | ------ | -------- |
+| T1  | S1    | inline | done | scaffold; `npm run build` OK |
+| T2  | S2    | inline | done | 26 unittest OK; `--check`/`--watch`/serve smoke on real libusb |
+| T3  | S4    | inline | done (code); hardware check pending | watcher tests; Rust wiring compiled |
+| T4  | S3    | inline | done | `files.rs` 10 tests |
+| T5  | S5    | inline | done | 20 cargo tests, clippy clean; app launched in `tauri dev` and stopped with no orphans |
+| T6  | S6    | inline | done | UI + mascot (see `mascot-interface.md`); folder picker fix |
+| T7  | S7    | inline | pending: real console + native bundle | CI green on GitHub (macOS runner) |
 
 ## Log
 
@@ -35,3 +35,4 @@ Full specification: `../PASARELA.md` (sections referenced as §N).
 - L5 (2026-12-12, env): node 22.19, npm 10.9, python3 3.15 (Homebrew, arm64), libusb at `/opt/homebrew/lib/libusb-1.0.dylib`. Missing: Rust toolchain (cargo/rustc), pyusb. T4/T5 blocked until Rust is installed (needs user approval). Engram mirror pending (tools unavailable in this session).
 - L6 (2026-12-12, progress): adapter + UI committed. Rust core and icons written but not compiled; waiting for user approval to install the Rust toolchain (rustup). Dev venv at `.venv` (gitignored) has pyusb; use `PASARELA_PYTHON=.venv/bin/python` in dev.
 - L7 (2026-12-12, user): "deten el proyecto. si corre pero no me deja seleccionar toda una carpeta para compartir" — repro: user used the "Add files" button; that panel only accepts files. Fix: single "Add files or folders…" button backed by `pick_paths` (rfd `pick_files_or_folders`), tauri-plugin-dialog removed. Checks: npm build OK, clippy clean, cargo test 20 OK, unittest 26 OK. Manual check of the panel pending (user).
+- L8 (2026-12-12, publish): public repo https://github.com/MiguelEspinalesChang/pasarela (GPL-3.0), history squashed into one initial commit, `develop` is the default branch, rulesets active on `main` and `develop` (status check `test` and some options still to add by the user). Spec copy synced to `odd/PASARELA.md`.
