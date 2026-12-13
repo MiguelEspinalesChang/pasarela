@@ -9,7 +9,10 @@ use tauri::{AppHandle, Manager};
 use crate::backend::{Adapter, DbiEvent, Device, Output};
 use crate::files::FileEntry;
 use crate::python::{self, EnvStatus};
-use crate::{emit_dbi, emit_log, script_path, start_watcher, stop_watcher, AppState, STOP_GRACE};
+use crate::{
+    emit_dbi, emit_log, script_path, start_watcher, start_watcher_locked, stop_watcher, AppState,
+    STOP_GRACE,
+};
 
 const LIST_LOCKED: &str = "The file list is locked while the server is running. Stop it first.";
 
@@ -146,6 +149,10 @@ pub fn list_devices(app: AppHandle) -> Vec<Device> {
 pub async fn start_server(app: AppHandle) -> Result<u64, String> {
     blocking(move || {
         let state = app.state::<AppState>();
+        let _lifecycle = state.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+        if state.shutting_down.load(Ordering::SeqCst) {
+            return Err("Pasarela is quitting.".into());
+        }
         if server_running(&app) {
             return Err("The server is already running.".into());
         }
@@ -190,7 +197,7 @@ pub async fn start_server(app: AppHandle) -> Result<u64, String> {
         };
 
         let adapter = Adapter::spawn(&env.python, &script, &[], on_output, on_exit).map_err(|err| {
-            start_watcher(&app);
+            start_watcher_locked(&app);
             format!("Could not start the adapter: {err}")
         })?;
         let adapter = Arc::new(adapter);
@@ -219,9 +226,20 @@ pub async fn start_server(app: AppHandle) -> Result<u64, String> {
 #[tauri::command]
 pub async fn stop_server(app: AppHandle) -> Result<(), String> {
     blocking(move || {
-        let server = app.state::<AppState>().server.lock().unwrap().take();
-        if let Some((_, adapter)) = server {
-            let _ = adapter.stop(STOP_GRACE);
+        let state = app.state::<AppState>();
+        let _lifecycle = state.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+        // Keep the slot until the process is confirmed gone, so a new server can never
+        // start next to one that still holds the device.
+        let server = state.server.lock().unwrap().clone();
+        let Some((session, adapter)) = server else {
+            return Ok(());
+        };
+        if !adapter.stop(STOP_GRACE) {
+            return Err("The server did not stop. Unplug the console and try again.".into());
+        }
+        let mut slot = state.server.lock().unwrap();
+        if matches!(slot.as_ref(), Some((id, _)) if *id == session) {
+            slot.take();
         }
         Ok(())
     })

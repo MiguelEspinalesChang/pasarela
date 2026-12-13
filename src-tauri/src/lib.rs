@@ -6,7 +6,7 @@ mod links;
 mod python;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -35,6 +35,11 @@ pub struct AppState {
     script: Mutex<Option<PathBuf>>,
     /// Persistent log file; `None` if the log directory could not be opened.
     log: Mutex<Option<Arc<LogFile>>>,
+    /// Serializes starting/stopping the server and the watcher, so two processes never
+    /// compete for the USB device and no adapter escapes its slot.
+    lifecycle: Mutex<()>,
+    /// Set when the app is quitting: nothing may be started after that.
+    shutting_down: AtomicBool,
 }
 
 /// Payload of the `dbi-event` UI event.
@@ -81,10 +86,18 @@ fn script_path(app: &AppHandle) -> Result<PathBuf, String> {
         .ok_or_else(|| "adapter script not found in app resources".to_string())
 }
 
-/// Starts the device watcher unless it or the server is already running.
+/// Takes the lifecycle lock, then starts the watcher (see [`start_watcher_locked`]).
 pub(crate) fn start_watcher(app: &AppHandle) {
     let state = app.state::<AppState>();
-    if state.server.lock().unwrap().is_some() {
+    let _lifecycle = state.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+    start_watcher_locked(app);
+}
+
+/// Starts the device watcher unless it or the server is already running or the app is quitting.
+/// The caller must hold `AppState::lifecycle`.
+pub(crate) fn start_watcher_locked(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    if state.shutting_down.load(Ordering::SeqCst) || state.server.lock().unwrap().is_some() {
         return;
     }
     let mut watcher = state.watcher.lock().unwrap();
@@ -188,6 +201,8 @@ pub fn run() {
         .run(|app, event| {
             if matches!(event, RunEvent::ExitRequested { .. } | RunEvent::Exit) {
                 let state = app.state::<AppState>();
+                // First: a server exiting below must not start a new watcher.
+                state.shutting_down.store(true, Ordering::SeqCst);
                 let server = state.server.lock().unwrap().take();
                 let watcher = state.watcher.lock().unwrap().take();
                 for (_, adapter) in server.into_iter().chain(watcher) {

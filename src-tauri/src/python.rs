@@ -2,8 +2,11 @@
 //! GUI apps on macOS do not inherit the shell PATH, so candidates are explicit.
 
 use std::env;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -168,7 +171,7 @@ pub fn detect(script: &Path) -> Result<PythonEnv, Diagnosis> {
             continue;
         }
         python_found = true;
-        match run_check(&python, script) {
+        match run_check(&python, script, CHECK_TIMEOUT) {
             Ok(version) => return Ok(PythonEnv { python, version }),
             Err(failure) => {
                 // Fewest known gaps wins; an unknown failure (empty list) ranks last.
@@ -215,15 +218,42 @@ pub fn adapter_command(python: &Path, script: &Path) -> Command {
     command
 }
 
-fn run_check(python: &Path, script: &Path) -> Result<String, CheckFailure> {
-    let output = adapter_command(python, script)
+/// A broken interpreter or a startup hook must not freeze the environment check.
+const CHECK_TIMEOUT: Duration = Duration::from_secs(15);
+
+fn run_check(python: &Path, script: &Path, timeout: Duration) -> Result<String, CheckFailure> {
+    let failure = |message: String| CheckFailure {
+        message,
+        missing: Vec::new(),
+    };
+    let mut child = adapter_command(python, script)
         .arg("--check")
-        .output()
-        .map_err(|err| CheckFailure {
-            message: err.to_string(),
-            missing: Vec::new(),
-        })?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|err| failure(err.to_string()))?;
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(20)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(failure(format!(
+                    "did not answer within {} s",
+                    timeout.as_secs_f32()
+                )));
+            }
+        }
+    }
+    // --check prints one short JSON line; never read more than a pipe's worth.
+    let mut stdout = Vec::new();
+    if let Some(out) = child.stdout.take() {
+        let _ = out.take(64 * 1024).read_to_end(&mut stdout);
+    }
+    let stdout = String::from_utf8_lossy(&stdout);
     parse_check(stdout.lines().last().unwrap_or_default())
 }
 
@@ -245,6 +275,24 @@ fn parse_check(line: &str) -> Result<String, CheckFailure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hanging_interpreter_times_out_instead_of_blocking_the_app() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("hang.py");
+        std::fs::write(&script, "import time\ntime.sleep(30)\n").unwrap();
+
+        let started = std::time::Instant::now();
+        let failure =
+            run_check(Path::new("python3"), &script, Duration::from_millis(500)).unwrap_err();
+
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(
+            failure.message.contains("did not answer"),
+            "{}",
+            failure.message
+        );
+    }
 
     #[test]
     fn parses_successful_check() {

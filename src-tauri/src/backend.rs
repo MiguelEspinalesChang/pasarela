@@ -158,10 +158,11 @@ impl Adapter {
     /// Asks the adapter to quit (command + EOF), then kills it after `grace`.
     /// Returns true once the process has exited; false if it is still alive after the kill.
     pub fn stop(&self, grace: Duration) -> bool {
+        // The deadline starts before the quit message, so the kill always comes on time.
+        let deadline = Instant::now() + grace;
         self.stopping.store(true, Ordering::SeqCst);
         let _ = self.send(r#"{"cmd":"quit"}"#);
         self.stdin.lock().unwrap().take();
-        let deadline = Instant::now() + grace;
         let mut killed = false;
         loop {
             if self.has_exited() {
@@ -179,8 +180,9 @@ impl Adapter {
     }
 
     /// True once the process has exited (it may not be reaped by the reader yet).
+    /// A failed status query is not proof of exit.
     pub fn has_exited(&self) -> bool {
-        !matches!(self.child.lock().unwrap().try_wait(), Ok(None))
+        matches!(self.child.lock().unwrap().try_wait(), Ok(Some(_)))
     }
 
     /// Immediate kill, used on app exit.

@@ -67,3 +67,19 @@ Full specification: `../PASARELA.md` (sections referenced as §N).
   - CI actions are pinned by SHA and pyusb is pinned to 1.3.1.
 
   Not done: restricting `add_paths` to picker/drop results. That is defense in depth with no reachable path (no webview injection sink), and binding drag-drop on the Rust side would race the JS drop handler. Left for the Codex review to weigh.
+- L22 (2026-12-13, user): "toma encuenta lo que nos recomienda codex pero solo lo que nos puede interezar." Codex (read-only, on f382fd9) confirmed the log fix and the hardening. It raised one conditional medium issue: selection was bound to a path, so a swap by another local user plus a cooperating USB peer could serve another file. It also listed lifecycle hardening. Applied:
+  - file identity (st_dev, st_ino) recorded by Rust and enforced by the adapter;
+  - a lifecycle mutex serializing server/watcher start/stop;
+  - a shutting_down barrier (no watcher restart on quit);
+  - stop_server keeps the slot until exit is confirmed and reports failure;
+  - has_exited no longer treats a try_wait error as an exit;
+  - the stop deadline now starts before the quit write;
+  - `--check` has a 15 s timeout and bounded output;
+  - the raw fd is closed if fdopen fails;
+  - the add_span comment is fixed.
+
+  Skipped as not worth it for this app:
+  - pip `--require-hashes` (an unreadable user hint; the version is pinned);
+  - `add_paths` provenance binding (no reachable path; needs a drag-drop refactor);
+  - skipping serial reads for non-0x3000 PIDs (no impact).
+
