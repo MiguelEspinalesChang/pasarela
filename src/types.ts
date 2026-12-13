@@ -19,6 +19,8 @@ export interface EnvStatus {
   python?: string;
   message?: string;
   hint?: string;
+  /** What to install, in install order, e.g. ["libusb", "pyusb"]. */
+  missing?: string[];
 }
 
 /** Events forwarded by the Rust core from the adapter (plus `stopped` and `log`). */
@@ -30,6 +32,7 @@ export type DbiEvent =
   | { event: "range"; name: string; offset: number; size: number }
   | { event: "progress"; name: string; bytes: number }
   | { event: "range_done"; name: string; size: number }
+  | { event: "file_done"; name: string; size: number }
   | { event: "disconnected" }
   | { event: "exit" }
   | { event: "error"; message: string }

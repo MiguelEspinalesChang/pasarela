@@ -16,20 +16,25 @@
           <span class="text-lg font-semibold tracking-tight">Pasarela</span>
           <span class="text-xs text-muted">USB file bridge for DBI</span>
         </div>
-        <div
-          id="status-pill"
-          class="flex items-center gap-2 rounded-full border border-line px-3 py-1 text-xs font-medium"
-          role="status"
-        >
-          <span id="status-dot" class="size-2 rounded-full bg-idle"></span>
-          <span id="status-text">Stopped</span>
+        <div class="flex items-center gap-2">
+          <button id="help-open" class="btn-ghost" aria-label="Help and thanks">Help</button>
+          <div
+            id="status-pill"
+            class="flex items-center gap-2 rounded-full border border-line px-3 py-1 text-xs font-medium"
+            role="status"
+          >
+            <span id="status-dot" class="size-2 rounded-full bg-idle"></span>
+            <span id="status-text">Stopped</span>
+          </div>
         </div>
       </header>
 
+
       <!-- Environment banner -->
       <section id="env-banner" class="hidden border-b border-danger/30 bg-danger/10 px-5 py-3 text-sm">
-        <p class="font-medium text-danger">Python with pyusb and libusb is required</p>
-        <p id="env-message" class="mt-1 text-muted"></p>
+        <p id="env-title" class="font-medium text-danger">Pasarela needs a few things to run</p>
+        <p class="mt-1 text-muted">Run these commands in Terminal, in order, then press <strong>Check again</strong>.</p>
+        <p id="env-message" class="mt-1 text-xs text-muted"></p>
         <pre id="env-hint" class="mt-2 select-text overflow-x-auto rounded-lg bg-panel p-2 font-mono text-xs"></pre>
         <div class="mt-2 flex gap-2">
           <button id="env-copy" class="btn-secondary">Copy commands</button>
@@ -37,7 +42,7 @@
         </div>
       </section>
 
-      <main class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-5">
+      <main id="home-view" class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-5">
         <!-- Companion -->
         <section id="companion" class="companion flex shrink-0 items-center gap-4 rounded-2xl border border-line bg-panel/60 px-4 py-3">
           <img
@@ -91,6 +96,54 @@
           <pre id="log" class="max-h-40 select-text overflow-y-auto px-3 pb-3 font-mono text-[11px] leading-relaxed text-muted"></pre>
         </details>
       </main>
+
+      <!-- Help and thanks (a page of its own; the breadcrumb leads back home) -->
+      <section id="help-view" class="hidden min-h-0 flex-1 overflow-y-auto p-5" aria-labelledby="help-title">
+        <nav aria-label="Breadcrumb">
+          <ol id="breadcrumbs" class="breadcrumbs"></ol>
+        </nav>
+        <div class="mt-4 rounded-2xl border border-line bg-panel/40 p-5">
+          <div class="flex items-baseline justify-between gap-4">
+            <h2 id="help-title" class="text-base font-semibold" tabindex="-1">Help &amp; thanks</h2>
+            <span id="app-version" class="font-mono text-xs text-muted"></span>
+          </div>
+          <div class="mt-4">
+            <h3 class="section-title">How to use</h3>
+            <ol class="mt-2 list-decimal space-y-1 pl-5 text-sm">
+              <li>Add the files or folders you want to share.</li>
+              <li>Press <strong>Start</strong>.</li>
+              <li>Connect the console via USB-C, open DBI and choose <strong>Run DBIbackend</strong>.</li>
+            </ol>
+
+            <h3 class="section-title mt-4">Questions or problems?</h3>
+            <p class="mt-2 text-sm text-muted">
+              Open an issue on GitHub and attach the log file. It helps to know what happened.
+            </p>
+            <div class="mt-2 flex flex-wrap gap-2">
+              <button id="help-issues" class="btn-secondary">Open an issue on GitHub</button>
+              <button id="help-log" class="btn-secondary">Show log file</button>
+            </div>
+
+            <h3 class="section-title mt-4">Thanks</h3>
+            <ul class="mt-2 space-y-1 text-sm text-muted">
+              <li><span class="text-ink">DBI</span> by rashevskyv, for the console app and its USB protocol.</li>
+              <li><span class="text-ink">Tauri</span>, <span class="text-ink">Tailwind CSS</span>, <span class="text-ink">pyusb</span> and <span class="text-ink">libusb</span>, which Pasarela is built on.</li>
+              <li>Everyone who tests Pasarela and reports issues.</li>
+            </ul>
+
+            <p class="mt-4 text-xs text-muted">
+              Free software under the GNU GPL v3.0.
+              <button id="help-repo" class="link-button">Source code on GitHub</button>
+            </p>
+          </div>
+        </div>
+        <div class="mt-4 flex justify-end">
+          <button id="help-back" class="btn-secondary">← Back to home</button>
+        </div>
+      </section>
+
+      <!-- Transfer alerts -->
+      <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
 
       <!-- Footer -->
       <footer class="flex items-center justify-between gap-4 border-t border-line px-5 py-3">

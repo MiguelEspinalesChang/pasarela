@@ -102,29 +102,89 @@
 }
 
 /* Indeterminate activity bar for the file being served (not a percentage). */
-.sending-bar {
-  position: relative;
+.progress-bar {
   height: 3px;
   overflow: hidden;
   border-radius: 9999px;
   background: color-mix(in srgb, var(--color-busy) 15%, transparent);
 }
-.sending-bar::after {
-  content: "";
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 35%;
+.progress-fill {
+  height: 100%;
   border-radius: inherit;
   background: var(--color-busy);
-  animation: sending 1.2s ease-in-out infinite;
+  transition: width 0.2s linear;
 }
 
-@keyframes sending {
+/* The page title only receives focus programmatically on navigation: no ring. */
+#help-title:focus {
+  outline: none;
+}
+
+.breadcrumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: 0.75rem;
+}
+.breadcrumb + .breadcrumb::before {
+  content: "›";
+  margin-right: 0.375rem;
+  color: var(--color-muted);
+}
+.breadcrumb-link {
+  color: var(--color-accent);
+  border-radius: 0.25rem;
+}
+.breadcrumb-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.breadcrumb-current {
+  font-weight: 600;
+  color: var(--color-ink);
+}
+.link-button {
+  color: var(--color-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.toasts {
+  position: fixed;
+  right: 1.25rem;
+  bottom: 4.5rem;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-width: 20rem;
+  pointer-events: none;
+}
+.toast {
+  border: 1px solid color-mix(in srgb, var(--color-ok) 35%, transparent);
+  border-radius: 0.75rem;
+  background: color-mix(in srgb, var(--color-ok) 12%, var(--color-surface));
+  padding: 0.5rem 0.75rem;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.35);
+  animation: toast-in 0.2s ease-out;
+}
+.toast-title {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--color-ok);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.toast-detail {
+  font-size: 0.75rem;
+  color: var(--color-muted);
+}
+@keyframes toast-in {
   from {
-    transform: translateX(-100%);
-  }
-  to {
-    transform: translateX(300%);
+    opacity: 0;
+    transform: translateY(0.5rem);
   }
 }
 
@@ -139,13 +199,14 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pulse,
-  .sending-bar::after {
+  .pulse {
     animation: none;
   }
-  .sending-bar::after {
-    width: 100%;
-    opacity: 0.6;
+  .progress-fill {
+    transition: none;
+  }
+  .toast {
+    animation: none;
   }
   .companion-img {
     transition: none;

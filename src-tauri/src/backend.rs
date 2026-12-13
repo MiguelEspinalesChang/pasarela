@@ -2,7 +2,7 @@
 
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::Path;
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -41,6 +41,11 @@ pub enum DbiEvent {
         bytes: u64,
     },
     RangeDone {
+        name: String,
+        size: u64,
+    },
+    /// Every byte of the file has been served at least once in this session.
+    FileDone {
         name: String,
         size: u64,
     },
@@ -96,8 +101,7 @@ impl Adapter {
         F: Fn(Output) + Send + Sync + 'static,
         X: FnOnce(Option<i32>, bool) + Send + 'static,
     {
-        let mut child = Command::new(python)
-            .arg(script)
+        let mut child = crate::python::adapter_command(python, script)
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -152,26 +156,33 @@ impl Adapter {
     }
 
     /// Asks the adapter to quit (command + EOF), then kills it after `grace`.
-    pub fn stop(&self, grace: Duration) {
+    /// Returns true once the process has exited; false if it is still alive after the kill.
+    pub fn stop(&self, grace: Duration) -> bool {
+        // The deadline starts before the quit message, so the kill always comes on time.
+        let deadline = Instant::now() + grace;
         self.stopping.store(true, Ordering::SeqCst);
         let _ = self.send(r#"{"cmd":"quit"}"#);
         self.stdin.lock().unwrap().take();
-        let deadline = Instant::now() + grace;
+        let mut killed = false;
         loop {
-            if !matches!(self.child.lock().unwrap().try_wait(), Ok(None)) {
-                return;
+            if self.has_exited() {
+                return true;
             }
-            if Instant::now() >= deadline {
+            let now = Instant::now();
+            if !killed && now >= deadline {
                 let _ = self.child.lock().unwrap().kill();
-                return;
+                killed = true;
+            } else if killed && now >= deadline + KILL_WAIT {
+                return false;
             }
-            thread::sleep(Duration::from_millis(50));
+            thread::sleep(Duration::from_millis(20));
         }
     }
 
     /// True once the process has exited (it may not be reaped by the reader yet).
+    /// A failed status query is not proof of exit.
     pub fn has_exited(&self) -> bool {
-        !matches!(self.child.lock().unwrap().try_wait(), Ok(None))
+        matches!(self.child.lock().unwrap().try_wait(), Ok(Some(_)))
     }
 
     /// Immediate kill, used on app exit.
@@ -180,6 +191,9 @@ impl Adapter {
         let _ = self.child.lock().unwrap().kill();
     }
 }
+
+/// How long `stop` waits for the process to die after the kill signal.
+const KILL_WAIT: Duration = Duration::from_secs(2);
 
 /// Polls for exit without holding the lock, so `stop`/`kill` can still reach the child.
 fn reap(child: &Mutex<Child>) -> Option<i32> {
@@ -217,6 +231,13 @@ mod tests {
             }
         );
         assert_eq!(
+            parse_line(r#"{"event":"file_done","name":"game.nsz","size":42}"#),
+            DbiEvent::FileDone {
+                name: "game.nsz".into(),
+                size: 42
+            }
+        );
+        assert_eq!(
             parse_line(
                 r#"{"event":"devices","items":[{"id":"1-3","vid":"057e","pid":"3000","state":"ready","serial":null}]}"#
             ),
@@ -228,6 +249,16 @@ mod tests {
                     state: "ready".into(),
                     serial: None
                 }]
+            }
+        );
+    }
+
+    #[test]
+    fn adapter_log_events_reach_the_ui_as_log() {
+        assert_eq!(
+            parse_line(r#"{"event":"log","message":"rx REQUEST LIST size=0"}"#),
+            DbiEvent::Log {
+                message: "rx REQUEST LIST size=0".into()
             }
         );
     }
@@ -294,6 +325,19 @@ mod tests {
     }
 
     #[test]
+    fn adapter_ignores_python_environment_variables() {
+        // PYTHONPATH / PYTHONSTARTUP from the user's environment must not change the adapter.
+        let (_adapter, out, _exit, _dir) = spawn_script(
+            "import sys, json\n\
+             print(json.dumps({'event': 'log', 'message': str(sys.flags.ignore_environment)}), flush=True)\n",
+        );
+        assert_eq!(
+            out.recv_timeout(Duration::from_secs(5)).unwrap(),
+            r#"{"event":"log","message":"1"}"#
+        );
+    }
+
+    #[test]
     fn stop_sends_quit_and_reports_expected_exit() {
         let (adapter, out, exit, _dir) = spawn_script(
             "import sys, json\n\
@@ -317,7 +361,9 @@ mod tests {
         let (adapter, _out, exit, _dir) =
             spawn_script("import time\nwhile True:\n    time.sleep(1)\n");
 
-        adapter.stop(Duration::from_millis(200));
+        assert!(adapter.stop(Duration::from_millis(200)));
+        // The handoff to the server relies on the process being gone when stop returns.
+        assert!(adapter.has_exited());
 
         let (code, expected) = exit.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!(code, None); // killed by signal

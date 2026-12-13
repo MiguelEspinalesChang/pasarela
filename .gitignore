@@ -6,3 +6,6 @@ src-tauri/gen/schemas/
 __pycache__/
 *.pyc
 .DS_Store
+
+# Local agent tooling config (not part of the app)
+.atl/

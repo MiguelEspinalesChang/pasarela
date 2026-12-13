@@ -4,10 +4,10 @@
 
 ## How was it tested?
 
-- [ ] `npm run test:py`
-- [ ] `npm run test:ui`
+- [ ] `pnpm test:py`
+- [ ] `pnpm test:ui`
 - [ ] `cd src-tauri && cargo test`
-- [ ] `npm run build`
+- [ ] `pnpm build`
 - [ ] Tested with a real console (describe below), or not applicable
 
 ## Checklist

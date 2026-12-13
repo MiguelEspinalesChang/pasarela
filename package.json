@@ -1,15 +1,17 @@
 {
   "name": "pasarela",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0-beta.1",
   "type": "module",
   "scripts": {
+    "start": "sh scripts/dev.sh",
+    "start:debug": "PASARELA_DEBUG=1 sh scripts/dev.sh",
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
     "test:py": "python3 -m unittest discover -s tests/python -v",
-    "test:ui": "node --experimental-strip-types --test tests/ui/mascot.test.ts"
+    "test:ui": "node --experimental-strip-types --test tests/ui/mascot.test.ts tests/ui/controls.test.ts tests/ui/transfer.test.ts tests/ui/navigation.test.ts"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0"
@@ -21,5 +23,6 @@
     "typescript": "^7.0.2",
     "vite": "^8.4.2"
   },
-  "license": "GPL-3.0-only"
+  "license": "GPL-3.0-only",
+  "packageManager": "pnpm@11.1.2"
 }

@@ -1,7 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { selectCompanion } from "./mascot";
+import { serverButton } from "./controls";
+import { breadcrumbs, type View } from "./navigation";
+import { addSpan, coveredBytes, fileProgress, transferEnded, type Span } from "./transfer";
 import type { DbiEventEnvelope, Device, EnvStatus, FileEntry, ServerStatus } from "./types";
 
 // ---------------------------------------------------------------------------
@@ -15,9 +19,14 @@ const state = {
   status: "stopped" as ServerStatus,
   session: 0,
   notice: "",
+  /** Unique bytes of each file that reached the console (drives the % bar). */
   sentByFile: new Map<string, number>(),
-  rangeBase: new Map<string, number>(),
+  /** Byte spans already served per file, merged so repeated reads count once. */
+  spans: new Map<string, Span[]>(),
+  /** The range being served right now, if any. */
+  inFlight: null as { name: string; offset: number; bytes: number } | null,
   activeFile: null as string | null,
+  lastActivity: 0,
   totalSent: 0,
   speed: 0,
 };
@@ -62,6 +71,16 @@ function log(message: string) {
   const pre = $("log");
   pre.textContent = logLines.join("\n");
   pre.scrollTop = pre.scrollHeight;
+}
+
+const TOAST_MS = 6000;
+
+/** Shows a short-lived alert above the footer. */
+function toast(title: string, detail: string) {
+  const item = el("div", "toast");
+  item.append(el("p", "toast-title", title), el("p", "toast-detail", detail));
+  $("toasts").append(item);
+  setTimeout(() => item.remove(), TOAST_MS);
 }
 
 // ---------------------------------------------------------------------------
@@ -133,6 +152,10 @@ function renderEnv() {
   const banner = $("env-banner");
   banner.classList.toggle("hidden", !env || env.ok);
   if (env && !env.ok) {
+    const missing = env.missing ?? [];
+    $("env-title").textContent = missing.length
+      ? `To run Pasarela, install: ${missing.join(", ")}`
+      : "Pasarela needs a few things to run";
     $("env-message").textContent = env.message ?? "";
     $("env-hint").textContent = env.hint ?? "";
   }
@@ -213,9 +236,16 @@ function renderFiles() {
     if (sent > 0) meta.textContent += ` · ${formatBytes(sent)} sent`;
     info.append(title, meta);
     if (active) {
-      const bar = el("div", "sending-bar mt-1.5");
-      bar.setAttribute("aria-label", "Sending");
+      const percent = fileProgress(sent, file.size);
+      const bar = el("div", "progress-bar mt-1.5");
+      bar.setAttribute("role", "progressbar");
+      bar.setAttribute("aria-label", `Sending ${file.name}`);
+      bar.setAttribute("aria-valuenow", percent.toFixed(0));
+      const fill = el("div", "progress-fill");
+      fill.style.width = `${percent}%`;
+      bar.append(fill);
       info.append(bar);
+      meta.textContent += ` · ${percent.toFixed(0)}%`;
     }
 
     const remove = el("button", "btn-ghost", "✕");
@@ -232,10 +262,10 @@ function renderFiles() {
 function renderFooter() {
   const button = $<HTMLButtonElement>("toggle-server");
   const running = isRunning();
-  button.textContent = running ? "Stop" : state.status === "error" ? "Retry" : "Start";
-  button.className = running ? "btn-danger" : "btn-primary";
-  // Stop is always available while running; Start needs files and a valid environment.
-  button.disabled = !running && (state.files.length === 0 || !state.env?.ok);
+  const control = serverButton({ status: state.status, hasFiles: state.files.length > 0, envOk: !!state.env?.ok });
+  button.textContent = control.label;
+  button.className = control.variant === "danger" ? "btn-danger" : "btn-primary";
+  button.disabled = control.disabled;
 
   let notice = state.notice;
   let tone = "text-danger";
@@ -252,6 +282,44 @@ function renderFooter() {
   noticeEl.title = notice;
   $("speed").textContent = `${(state.speed / 1024 / 1024).toFixed(1)} MB/s`;
   $("total").textContent = formatBytes(state.totalSent);
+}
+
+// ---------------------------------------------------------------------------
+// Navigation
+// ---------------------------------------------------------------------------
+
+let currentView: View = "home";
+
+function renderBreadcrumbs() {
+  const list = $("breadcrumbs");
+  list.replaceChildren();
+  for (const crumb of breadcrumbs(currentView)) {
+    const item = el("li", "breadcrumb");
+    if (crumb.current) {
+      const here = el("span", "breadcrumb-current", crumb.label);
+      here.setAttribute("aria-current", "page");
+      item.append(here);
+    } else {
+      const link = el("button", "breadcrumb-link", crumb.label);
+      link.addEventListener("click", () => showView(crumb.view));
+      item.append(link);
+    }
+    list.append(item);
+  }
+}
+
+/** Switches between the home screen and the help page. Server state is untouched. */
+function showView(view: View) {
+  currentView = view;
+  $("home-view").classList.toggle("hidden", view !== "home");
+  $("help-view").classList.toggle("hidden", view !== "help");
+  const helpButton = $("help-open");
+  helpButton.classList.toggle("text-ink", view === "help");
+  if (view === "help") helpButton.setAttribute("aria-current", "page");
+  else helpButton.removeAttribute("aria-current");
+  renderBreadcrumbs();
+  // Move focus to the new page so keyboard and screen-reader users land in it.
+  (view === "help" ? $("help-title") : helpButton).focus();
 }
 
 // ---------------------------------------------------------------------------
@@ -303,13 +371,15 @@ async function pickPaths() {
 }
 
 async function toggleServer() {
+  if (state.status === "starting") return;
   if (isRunning()) {
     await call("stop_server");
     return;
   }
   state.notice = "";
   state.sentByFile.clear();
-  state.rangeBase.clear();
+  state.spans.clear();
+  state.inFlight = null;
   state.totalSent = 0;
   state.status = "starting";
   render();
@@ -352,19 +422,38 @@ function handleDbiEvent({ session, payload }: DbiEventEnvelope) {
     case "range":
       state.status = "transferring";
       state.activeFile = payload.name;
-      state.rangeBase.set(payload.name, state.sentByFile.get(payload.name) ?? 0);
+      state.lastActivity = Date.now();
+      state.inFlight = { name: payload.name, offset: payload.offset, bytes: 0 };
       break;
     case "progress": {
-      const base = state.rangeBase.get(payload.name) ?? 0;
-      const before = state.sentByFile.get(payload.name) ?? 0;
-      const now = base + payload.bytes;
-      state.totalSent += Math.max(0, now - before);
-      state.sentByFile.set(payload.name, now);
+      const range = state.inFlight;
+      if (!range || range.name !== payload.name) break;
+      // Footer traffic counts every byte sent; the file % counts each byte once.
+      state.totalSent += Math.max(0, payload.bytes - range.bytes);
+      range.bytes = payload.bytes;
+      state.lastActivity = Date.now();
+      const spans = addSpan(state.spans.get(payload.name) ?? [], range.offset, range.offset + payload.bytes);
+      state.sentByFile.set(payload.name, coveredBytes(spans));
       break;
     }
-    case "range_done":
-      state.status = "connected";
-      state.activeFile = null;
+    case "range_done": {
+      // Stay "transferring": the next range usually follows within milliseconds.
+      // The ticker below ends the transfer after a quiet period.
+      const range = state.inFlight;
+      if (range && range.name === payload.name) {
+        const spans = addSpan(state.spans.get(payload.name) ?? [], range.offset, range.offset + payload.size);
+        state.spans.set(payload.name, spans);
+        state.sentByFile.set(payload.name, coveredBytes(spans));
+      }
+      state.inFlight = null;
+      state.lastActivity = Date.now();
+      break;
+    }
+    case "file_done":
+      state.sentByFile.set(payload.name, Math.max(state.sentByFile.get(payload.name) ?? 0, payload.size));
+      log(`Sent ${payload.name} completely (${formatBytes(payload.size)})`);
+      // The adapter only knows the bytes arrived; DBI decides whether the install succeeds.
+      toast(`✓ ${payload.name} sent`, "Check the console for the install result.");
       break;
     case "disconnected":
       state.status = "waiting";
@@ -398,6 +487,11 @@ function handleDbiEvent({ session, payload }: DbiEventEnvelope) {
       log(payload.message);
       break;
   }
+  // A range interrupted by a disconnect, exit or stop never finishes: drop it.
+  if (state.status !== "transferring" && state.status !== "connected") {
+    state.inFlight = null;
+    state.activeFile = null;
+  }
   scheduleRender();
 }
 
@@ -405,6 +499,10 @@ let lastTotal = 0;
 setInterval(() => {
   state.speed = state.totalSent - lastTotal;
   lastTotal = state.totalSent;
+  if (state.status === "transferring" && transferEnded(state.lastActivity, Date.now(), state.inFlight !== null)) {
+    state.status = "connected";
+    state.activeFile = null;
+  }
   if (isRunning() || state.speed !== 0) scheduleRender();
 }, 1000);
 
@@ -421,6 +519,17 @@ window.addEventListener("DOMContentLoaded", async () => {
   $("clear-files").addEventListener("click", clearFiles);
   $("toggle-server").addEventListener("click", toggleServer);
   $("env-retry").addEventListener("click", checkEnvironment);
+  $("help-open").addEventListener("click", () => showView("help"));
+  $("help-back").addEventListener("click", () => showView("home"));
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && currentView !== "home") showView("home");
+  });
+  $("help-issues").addEventListener("click", () => call("open_link", { target: "issues" }));
+  $("help-repo").addEventListener("click", () => call("open_link", { target: "repo" }));
+  $("help-log").addEventListener("click", () => call("reveal_log_file"));
+  getVersion()
+    .then((version) => ($("app-version").textContent = `v${version}`))
+    .catch(() => undefined);
   $("env-copy").addEventListener("click", () => navigator.clipboard.writeText(state.env?.hint ?? ""));
 
   const dropZone = $("drop-zone");
