@@ -44,6 +44,11 @@ pub enum DbiEvent {
         name: String,
         size: u64,
     },
+    /// Every byte of the file has been served at least once in this session.
+    FileDone {
+        name: String,
+        size: u64,
+    },
     Disconnected,
     Exit,
     Error {
@@ -222,6 +227,13 @@ mod tests {
             DbiEvent::RangeDone {
                 name: "a".into(),
                 size: 3
+            }
+        );
+        assert_eq!(
+            parse_line(r#"{"event":"file_done","name":"game.nsz","size":42}"#),
+            DbiEvent::FileDone {
+                name: "game.nsz".into(),
+                size: 42
             }
         );
         assert_eq!(

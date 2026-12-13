@@ -241,6 +241,34 @@ class FileRangeTests(SessionTestCase):
         self.assertEqual(result, dbi.SESSION_DISCONNECTED)
         self.assertIn("short write", self.rec.of("error")[0]["message"])
 
+    def test_file_done_once_every_byte_was_served(self):
+        size = len(self.content)
+        inbound = []
+        for offset, length in ((0, 1024), (1024, size - 1024)):
+            inbound += self.range_request(range_payload("game.nsp", offset, length)) + [ack()]
+        self.run_session(inbound)
+
+        self.assertEqual(self.rec.names()[-1], "file_done")
+        self.assertEqual(self.rec.of("file_done"), [{"event": "file_done", "name": "game.nsp", "size": size}])
+
+    def test_file_done_with_out_of_order_and_repeated_ranges(self):
+        size = len(self.content)
+        inbound = []
+        for offset, length in ((size - 96, 96), (0, 2048), (0, 512), (2048, size - 2048 - 96)):
+            inbound += self.range_request(range_payload("game.nsp", offset, length)) + [ack()]
+        self.run_session(inbound)
+
+        self.assertEqual(len(self.rec.of("file_done")), 1)
+
+    def test_no_file_done_while_bytes_are_missing(self):
+        size = len(self.content)
+        inbound = []
+        for offset, length in ((0, 1024), (2048, size - 2048)):
+            inbound += self.range_request(range_payload("game.nsp", offset, length)) + [ack()]
+        self.run_session(inbound)
+
+        self.assertEqual(self.rec.of("file_done"), [])
+
     def test_disconnect_mid_range(self):
         payload = range_payload("game.nsp", 0, 100)
         result = self.run_session(self.range_request(payload) + [dbi.TransportError("No such device")])
@@ -284,6 +312,13 @@ class SessionLoopTests(SessionTestCase):
         result = self.run_session([dbi.TransportError("pipe error")])
 
         self.assertEqual(result, dbi.SESSION_DISCONNECTED)
+
+    def test_usb_error_while_idle_is_not_reported_as_an_error(self):
+        # Leaving DBIbackend or unplugging between requests surfaces as an I/O error.
+        self.run_session([dbi.TransportError("[Errno 5] Input/Output Error")])
+
+        self.assertEqual(self.rec.of("error"), [])
+        self.assertIn("Input/Output Error", self.rec.of("log")[0]["message"])
 
     def test_stop_without_console_returns_promptly(self):
         self.stop.set()
@@ -360,7 +395,7 @@ class ServeTests(unittest.TestCase):
         finally:
             dbi.RECONNECT_INTERVAL_S = real_interval
 
-        self.assertEqual(rec.names(), ["waiting", "connected", "error", "disconnected", "connected"])
+        self.assertEqual(rec.names(), ["waiting", "connected", "log", "disconnected", "connected"])
         self.assertTrue(all(t.closed for t in sessions))
 
 

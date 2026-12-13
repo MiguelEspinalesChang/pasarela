@@ -21,7 +21,7 @@ import platform
 import struct
 import sys
 import threading
-from typing import Callable, Dict, Iterable, List, Optional
+from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 # --- Protocol constants -------------------------------------------------------
 
@@ -201,6 +201,24 @@ def parse_file_list(raw_files: Iterable[dict], emit_fn: Emit) -> Dict[str, str]:
     return files
 
 
+# --- Coverage ---------------------------------------------------------------------
+
+
+def add_span(spans: List[Tuple[int, int]], start: int, end: int) -> List[Tuple[int, int]]:
+    """Merge [start, end) into sorted, non-overlapping spans."""
+    merged: List[Tuple[int, int]] = []
+    for s_start, s_end in sorted(spans + [(start, end)]):
+        if merged and s_start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], s_end))
+        else:
+            merged.append((s_start, s_end))
+    return merged
+
+
+def covers(spans: List[Tuple[int, int]], size: int) -> bool:
+    return bool(spans) and spans[0][0] <= 0 and spans[0][1] >= size
+
+
 # --- Session ----------------------------------------------------------------------
 
 SESSION_STOPPED = "stopped"
@@ -225,6 +243,9 @@ class Session:
         self.emit = emit_fn
         self.stop = stop
         self.debug = debug
+        # Bytes served per file, to report when a whole file has reached the console.
+        self.served: Dict[str, List[Tuple[int, int]]] = {}
+        self.completed: Set[str] = set()
 
     def _debug(self, message: str) -> None:
         if self.debug:
@@ -268,7 +289,9 @@ class Session:
             except TransportTimeout:
                 continue
             except TransportError as exc:
-                self.emit("error", message=f"USB error: {exc}")
+                # Between requests this is how leaving DBIbackend or unplugging looks:
+                # a normal disconnect, not a failure. Mid-transfer errors still report below.
+                self.emit("log", message=f"Console connection closed ({exc})")
                 return SESSION_DISCONNECTED
 
             if len(raw) != HEADER.size:
@@ -370,7 +393,17 @@ class Session:
                 self.emit("progress", name=name, bytes=sent)
 
         self.emit("range_done", name=name, size=range_size)
+        self._track_served(name, range_offset, range_size, file_size)
         return True
+
+    def _track_served(self, name: str, offset: int, size: int, file_size: int) -> None:
+        if name in self.completed:
+            return
+        spans = add_span(self.served.get(name, []), offset, offset + size)
+        self.served[name] = spans
+        if covers(spans, file_size):
+            self.completed.add(name)
+            self.emit("file_done", name=name, size=file_size)
 
 
 # --- Server loop ----------------------------------------------------------------
