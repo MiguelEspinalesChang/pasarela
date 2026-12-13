@@ -64,13 +64,10 @@ You need [Node.js](https://nodejs.org) 22 or later, [Rust](https://rustup.rs) (s
 ```sh
 git clone https://github.com/MiguelEspinalesChang/pasarela.git
 cd pasarela
-npm install
-
-# Optional: a project-local Python for development
-python3 -m venv .venv && .venv/bin/pip install pyusb
-
-PASARELA_PYTHON="$PWD/.venv/bin/python" npm run tauri dev
+npm start
 ```
+
+`npm start` runs `scripts/dev.sh`. On the first run it installs the npm packages and creates a project-local `.venv` with `pyusb`. Then it opens the app in development mode. To use another Python, set `PASARELA_PYTHON=/path/to/python`.
 
 ### Tests
 
