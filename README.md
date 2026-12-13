@@ -77,6 +77,16 @@ npm run start:debug    # same as npm start, with PASARELA_DEBUG=1
 
 Debug mode writes every USB protocol header the adapter sends or receives to the app's **Log** panel, for example `rx REQUEST LIST size=0` or `tx RESPONSE LIST size=19`. It also logs each requested file range and any data it ignores. Include these lines when you report a problem.
 
+### Log file
+
+Every build, including the installed app, also writes a log file:
+
+```
+~/Library/Logs/dev.pasarela.app/pasarela.log
+```
+
+It records connections, errors, completed files and adapter messages, never per-chunk progress. When it reaches 512 KB it is renamed to `pasarela.log.1` and a new file starts, so the logs never take more than about 1 MB. Attach it when you report a problem.
+
 ### Tests
 
 ```sh

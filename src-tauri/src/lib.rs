@@ -1,3 +1,4 @@
+mod applog;
 mod backend;
 mod commands;
 mod files;
@@ -12,6 +13,7 @@ use serde::Serialize;
 use tauri::path::BaseDirectory;
 use tauri::{AppHandle, Emitter, Manager, RunEvent};
 
+use applog::LogFile;
 use backend::{Adapter, DbiEvent, Device, Output};
 use files::FileList;
 use python::PythonEnv;
@@ -30,6 +32,8 @@ pub struct AppState {
     session: AtomicU64,
     env: Mutex<Option<PythonEnv>>,
     script: Mutex<Option<PathBuf>>,
+    /// Persistent log file; `None` if the log directory could not be opened.
+    log: Mutex<Option<Arc<LogFile>>>,
 }
 
 /// Payload of the `dbi-event` UI event.
@@ -40,7 +44,19 @@ struct Envelope {
 }
 
 fn emit_dbi(app: &AppHandle, session: u64, payload: DbiEvent) {
+    write_log_file(app, &payload);
     let _ = app.emit("dbi-event", Envelope { session, payload });
+}
+
+/// Mirrors meaningful events to the log file (never per-chunk progress).
+fn write_log_file(app: &AppHandle, event: &DbiEvent) {
+    let Some(line) = applog::describe(event) else {
+        return;
+    };
+    let log = app.state::<AppState>().log.lock().unwrap().clone();
+    if let Some(log) = log {
+        log.write(&line);
+    }
 }
 
 fn emit_log(app: &AppHandle, message: impl Into<String>) {
@@ -142,6 +158,15 @@ pub fn run() {
                 .path()
                 .resolve("resources/dbi_server.py", BaseDirectory::Resource)?;
             *app.state::<AppState>().script.lock().unwrap() = Some(script);
+
+            // ~/Library/Logs/<identifier>/pasarela.log, in every build. A failure only
+            // disables the file; the app keeps working with the in-window log.
+            if let Ok(dir) = app.path().app_log_dir() {
+                if let Ok(log) = LogFile::open(&dir, applog::MAX_LOG_BYTES) {
+                    log.write(&format!("Pasarela {} started", app.package_info().version));
+                    *app.state::<AppState>().log.lock().unwrap() = Some(Arc::new(log));
+                }
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

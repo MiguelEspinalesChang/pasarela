@@ -22,12 +22,12 @@ Full specification: `../PASARELA.md` (sections referenced as §N).
 | --- | ----- | ------ | ------ | -------- |
 | T1  | S1    | inline | done | scaffold; `npm run build` OK |
 | T2  | S2    | inline | done | 26 unittest OK; `--check`/`--watch`/serve smoke on real libusb |
-| T3  | S4    | inline | done (code); hardware check pending | watcher tests; Rust wiring compiled |
+| T3  | S4    | inline | done | watcher tests; hardware check passed (L15) |
 | T4  | S3    | inline | done | `files.rs` 10 tests |
 | T5  | S5    | inline | done | 20 cargo tests, clippy clean; app launched in `tauri dev` and stopped with no orphans |
 | T6  | S6    | inline | done | UI + mascot (see `mascot-interface.md`); folder picker fix |
-| T7  | S7    | inline | pending: real console + native bundle | CI green on GitHub (macOS runner) |
-| T8  | S8    | —      | pending (v1.0) | — |
+| T7  | S7    | inline | done; icon in Finder/Dock pending user look | real console (L12, L15); `tauri build` → `.app` 13 MB + `.dmg` 8 MB, adhoc-signed, launched, no orphans (L16) |
+| T8  | S8    | inline | done | `src-tauri/src/applog.rs`, 6 cargo tests; release bundle wrote `~/Library/Logs/dev.pasarela.app/pasarela.log` (L16) |
 | T9  | S9    | —      | pending (final release) | — |
 
 ## Log
@@ -46,3 +46,5 @@ Full specification: `../PASARELA.md` (sections referenced as §N).
 - L12 (2026-12-13, user, hardware test 2): `Triangle_Strategy.nsz` installed correctly; mascot and bar OK. "agrega alertas en la app cuando se pase un archivo corectamente y verfica para ver si podemos hacer algo con esa falsa alarma." Done: adapter emits `file_done` when the served byte ranges cover the whole file (toast "sent", not "installed": DBI never reports install results); a USB error between requests is now a quiet disconnect (log line), mid-transfer errors stay errors. Checks: unittest 37, ui 21, cargo 21, tsc, build. Hardware check of the toast pending.
 - L13 (2026-12-13, user): "manda un agente de codex que nos revise. tambien agrega un tarea que para la vercion 1.0 arregla que anque este corriendo en build siempre vamos a guardar los logs en un archivo pequeno que no haga ruido y no sea muy pesado. agrega una tarea que para la vercion final el instalador de silcone descargue y cargue todas las dependencias que necesitamos o informq al usuario lo que se requiere para que funcione." → T8, T9 added; Codex review of the uncommitted changes launched.
 - L14 (2026-12-13, Codex review of uncommitted changes): 2 × P2, both verified in code and fixed. (1) `progress` did not refresh activity, so a range >2 s dropped the bar mid-transfer → `transferEnded(..., inFlight)` plus activity on each progress. (2) File % summed bytes per range, so repeated/overlapping reads could show 100% early → UI keeps merged spans (`addSpan`/`coveredBytes` in `src/transfer.ts`); footer "Sent" still counts all traffic. RED (missing helpers) → GREEN: ui 24, unittest 37, cargo 21, tsc, build.
+- L15 (2026-12-13, user): "las pruebas con la consola pasaron. y la carpeta se compation bien. tacha esas tareas y continua con las demas" — hardware checks passed: "sent" toast, quiet idle disconnect, device watcher states (T3), whole-folder sharing (L7 fix). Next: native bundle (T7, mascot T5), T8 log file, `.atl/` ignored.
+- L16 (2026-12-13, progress): native bundle built and launched from `target/release/bundle` (no orphan adapters on quit). Outside the dev `.venv`, Homebrew python3 lacks pyusb; the app falls back to `/usr/bin/python3` 3.9.6, which has it on this Mac — input for T9 (other Macs may have neither). T8: persistent log file in every build, `~/Library/Logs/dev.pasarela.app/pasarela.log`, 512 KB cap + one `.1` rotation (~1 MB max), only meaningful events (no range/progress/devices). No new dependencies. Tests were written together with the module (no separate RED run). Checks: cargo 27, clippy -D warnings, fmt, unittest 37, ui 24, build.
