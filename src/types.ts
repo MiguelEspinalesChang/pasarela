@@ -19,6 +19,8 @@ export interface EnvStatus {
   python?: string;
   message?: string;
   hint?: string;
+  /** What to install, in install order, e.g. ["libusb", "pyusb"]. */
+  missing?: string[];
 }
 
 /** Events forwarded by the Rust core from the adapter (plus `stopped` and `log`). */

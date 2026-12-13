@@ -18,9 +18,11 @@ import errno
 import json
 import os
 import platform
+import stat
 import struct
 import sys
 import threading
+import unicodedata
 from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 # --- Protocol constants -------------------------------------------------------
@@ -182,7 +184,23 @@ def describe(cmd_type: int, cmd_id: int, size: int) -> str:
 
 
 def valid_name(name: str) -> bool:
-    return bool(name) and "\n" not in name and "\r" not in name
+    """Names are newline-separated on the wire and shown to people: no control characters."""
+    return bool(name) and not any(unicodedata.category(c) == "Cc" for c in name)
+
+
+class FileRef(str):
+    """A listed file's path plus the identity (st_dev, st_ino) it had when the user added it.
+
+    A plain path string has no identity and is served as is (used by tests and older callers).
+    """
+
+    dev: Optional[int]
+    ino: Optional[int]
+
+    def __new__(cls, path: str, dev: Optional[int] = None, ino: Optional[int] = None) -> "FileRef":
+        ref = super().__new__(cls, path)
+        ref.dev, ref.ino = dev, ino
+        return ref
 
 
 def parse_file_list(raw_files: Iterable[dict], emit_fn: Emit) -> Dict[str, str]:
@@ -197,22 +215,44 @@ def parse_file_list(raw_files: Iterable[dict], emit_fn: Emit) -> Dict[str, str]:
         if name in files:
             emit_fn("error", message=f"Ignored duplicate file name: {name}")
             continue
-        files[name] = path
+        dev, ino = item.get("dev"), item.get("ino")
+        if isinstance(dev, int) and isinstance(ino, int):
+            files[name] = FileRef(path, dev, ino)
+        else:
+            files[name] = FileRef(path)
     return files
 
 
 # --- Coverage ---------------------------------------------------------------------
 
 
+# A real transfer reads ranges in order and stays at one span; a peer sending scattered
+# tiny ranges must not be able to grow this list (and the work per request) without limit.
+MAX_SPANS = 1024
+
+
 def add_span(spans: List[Tuple[int, int]], start: int, end: int) -> List[Tuple[int, int]]:
-    """Merge [start, end) into sorted, non-overlapping spans."""
-    merged: List[Tuple[int, int]] = []
-    for s_start, s_end in sorted(spans + [(start, end)]):
-        if merged and s_start <= merged[-1][1]:
-            merged[-1] = (merged[-1][0], max(merged[-1][1], s_end))
-        else:
-            merged.append((s_start, s_end))
-    return merged
+    """Merge [start, end) into sorted, non-overlapping spans (a new list).
+
+    Empty ranges are ignored. A range that would create fragment number MAX_SPANS + 1
+    is dropped; completion is then reported only once later ranges cover the gaps.
+    """
+    if end <= start:
+        return spans
+    # Spans touching or overlapping [start, end) are those from lo to hi - 1 (linear: the
+    # list is capped, and this runs on Python 3.9, whose bisect has no key=).
+    lo = 0
+    while lo < len(spans) and spans[lo][1] < start:
+        lo += 1
+    hi = lo
+    while hi < len(spans) and spans[hi][0] <= end:
+        hi += 1
+    if lo == hi and len(spans) >= MAX_SPANS:
+        return spans
+    if lo < hi:
+        start = min(start, spans[lo][0])
+        end = max(end, spans[hi - 1][1])
+    return spans[:lo] + [(start, end)] + spans[hi:]
 
 
 def covers(spans: List[Tuple[int, int]], size: int) -> bool:
@@ -353,18 +393,32 @@ class Session:
         path = self.files.get(name)
         if path is None:
             raise ProtocolError(f"requested unknown file: {name}")
+        # Open first and check that same file: the size bound and the bytes then come from one
+        # inode, and O_NONBLOCK keeps a FIFO put in place of a listed file from hanging open().
         try:
-            file_size = os.stat(path).st_size
+            fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
         except OSError as exc:
-            raise ProtocolError(f"cannot read {name}: {exc.strerror}") from exc
+            raise ProtocolError(f"cannot open {name}: {exc.strerror}") from exc
+        try:
+            handle = os.fdopen(fd, "rb")
+        except BaseException:
+            os.close(fd)
+            raise
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            handle.close()
+            raise ProtocolError(f"cannot serve {name}: not a regular file")
+        # Same object the user picked? A swapped file or parent folder has another inode.
+        ino = getattr(path, "ino", None)
+        if ino is not None and (info.st_dev, info.st_ino) != (path.dev, ino):
+            handle.close()
+            raise ProtocolError(f"cannot serve {name}: the file changed since it was added")
+        file_size = info.st_size
         if range_offset + range_size > file_size:
+            handle.close()
             raise ProtocolError(
                 f"requested range outside {name}: offset {range_offset} + size {range_size} > {file_size}"
             )
-        try:
-            handle = open(path, "rb")
-        except OSError as exc:
-            raise ProtocolError(f"cannot open {name}: {exc.strerror}") from exc
 
         with handle:
             try:
@@ -561,24 +615,48 @@ def wait_for_files(stream, emit_fn: Emit) -> Optional[Dict[str, str]]:
 # --- Entry points -----------------------------------------------------------------
 
 
+def requirement_report(pyusb_available: bool, libusb_path: Optional[str]) -> dict:
+    """What this python is missing to run the adapter. Lists every gap, not just the first."""
+    missing = []
+    if not pyusb_available:
+        missing.append("pyusb")
+    if libusb_path is None:
+        missing.append("libusb")
+    if missing:
+        return {"ok": False, "missing": missing, "message": "Missing: " + ", ".join(missing)}
+    return {"ok": True, "missing": []}
+
+
+def find_libusb() -> Optional[str]:
+    """Path of a loadable libusb, checked without pyusb so both gaps can be reported."""
+    import ctypes
+    import ctypes.util
+
+    for path in [*LIBUSB_CANDIDATES, ctypes.util.find_library("usb-1.0")]:
+        if not path:
+            continue
+        try:
+            ctypes.CDLL(path)
+        except OSError:
+            continue
+        return path
+    return None
+
+
 def main_check() -> int:
-    try:
-        _backend, path = load_backend()
-    except RuntimeError as exc:
-        print(json.dumps({"ok": False, "message": str(exc)}), flush=True)
-        return 1
-    print(
-        json.dumps(
-            {
-                "ok": True,
-                "python": platform.python_version(),
-                "arch": platform.machine(),
-                "libusb": path,
-            }
-        ),
-        flush=True,
-    )
-    return 0
+    import importlib.util
+
+    report = requirement_report(importlib.util.find_spec("usb") is not None, find_libusb())
+    if report["ok"]:
+        # Both pieces exist: confirm pyusb can actually drive this libusb.
+        try:
+            _backend, path = load_backend()
+        except RuntimeError as exc:
+            report = {"ok": False, "missing": ["libusb"], "message": str(exc)}
+        else:
+            report.update(python=platform.python_version(), arch=platform.machine(), libusb=path)
+    print(json.dumps(report), flush=True)
+    return 0 if report["ok"] else 1
 
 
 def main_watch() -> int:

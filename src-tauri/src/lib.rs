@@ -1,10 +1,12 @@
+mod applog;
 mod backend;
 mod commands;
 mod files;
+mod links;
 mod python;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -12,6 +14,7 @@ use serde::Serialize;
 use tauri::path::BaseDirectory;
 use tauri::{AppHandle, Emitter, Manager, RunEvent};
 
+use applog::LogFile;
 use backend::{Adapter, DbiEvent, Device, Output};
 use files::FileList;
 use python::PythonEnv;
@@ -30,6 +33,13 @@ pub struct AppState {
     session: AtomicU64,
     env: Mutex<Option<PythonEnv>>,
     script: Mutex<Option<PathBuf>>,
+    /// Persistent log file; `None` if the log directory could not be opened.
+    log: Mutex<Option<Arc<LogFile>>>,
+    /// Serializes starting/stopping the server and the watcher, so two processes never
+    /// compete for the USB device and no adapter escapes its slot.
+    lifecycle: Mutex<()>,
+    /// Set when the app is quitting: nothing may be started after that.
+    shutting_down: AtomicBool,
 }
 
 /// Payload of the `dbi-event` UI event.
@@ -40,7 +50,19 @@ struct Envelope {
 }
 
 fn emit_dbi(app: &AppHandle, session: u64, payload: DbiEvent) {
+    write_log_file(app, &payload);
     let _ = app.emit("dbi-event", Envelope { session, payload });
+}
+
+/// Mirrors meaningful events to the log file (never per-chunk progress).
+fn write_log_file(app: &AppHandle, event: &DbiEvent) {
+    let Some(line) = applog::describe(event) else {
+        return;
+    };
+    let log = app.state::<AppState>().log.lock().unwrap().clone();
+    if let Some(log) = log {
+        log.write(&line);
+    }
 }
 
 fn emit_log(app: &AppHandle, message: impl Into<String>) {
@@ -64,10 +86,18 @@ fn script_path(app: &AppHandle) -> Result<PathBuf, String> {
         .ok_or_else(|| "adapter script not found in app resources".to_string())
 }
 
-/// Starts the device watcher unless it or the server is already running.
+/// Takes the lifecycle lock, then starts the watcher (see [`start_watcher_locked`]).
 pub(crate) fn start_watcher(app: &AppHandle) {
     let state = app.state::<AppState>();
-    if state.server.lock().unwrap().is_some() {
+    let _lifecycle = state.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+    start_watcher_locked(app);
+}
+
+/// Starts the device watcher unless it or the server is already running or the app is quitting.
+/// The caller must hold `AppState::lifecycle`.
+pub(crate) fn start_watcher_locked(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    if state.shutting_down.load(Ordering::SeqCst) || state.server.lock().unwrap().is_some() {
         return;
     }
     let mut watcher = state.watcher.lock().unwrap();
@@ -142,6 +172,15 @@ pub fn run() {
                 .path()
                 .resolve("resources/dbi_server.py", BaseDirectory::Resource)?;
             *app.state::<AppState>().script.lock().unwrap() = Some(script);
+
+            // ~/Library/Logs/<identifier>/pasarela.log, in every build. A failure only
+            // disables the file; the app keeps working with the in-window log.
+            if let Ok(dir) = app.path().app_log_dir() {
+                if let Ok(log) = LogFile::open(&dir, applog::MAX_LOG_BYTES) {
+                    log.write(&format!("Pasarela {} started", app.package_info().version));
+                    *app.state::<AppState>().log.lock().unwrap() = Some(Arc::new(log));
+                }
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -154,12 +193,16 @@ pub fn run() {
             commands::list_devices,
             commands::start_server,
             commands::stop_server,
+            commands::open_link,
+            commands::reveal_log_file,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Pasarela")
         .run(|app, event| {
             if matches!(event, RunEvent::ExitRequested { .. } | RunEvent::Exit) {
                 let state = app.state::<AppState>();
+                // First: a server exiting below must not start a new watcher.
+                state.shutting_down.store(true, Ordering::SeqCst);
                 let server = state.server.lock().unwrap().take();
                 let watcher = state.watcher.lock().unwrap().take();
                 for (_, adapter) in server.into_iter().chain(watcher) {

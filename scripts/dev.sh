@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# Starts Pasarela in development mode: `npm start`.
+# Starts Pasarela in development mode: `pnpm start`.
 # Sets up Rust and a project-local Python with pyusb when needed.
 set -e
 cd "$(dirname "$0")/.."
@@ -23,12 +23,16 @@ if [ -z "$PASARELA_PYTHON" ]; then
   if [ ! -x .venv/bin/python ]; then
     echo "Creating .venv with pyusb..."
     python3 -m venv .venv
-    .venv/bin/pip install --quiet pyusb
+    .venv/bin/pip install --quiet "pyusb==1.3.1"
   fi
   PASARELA_PYTHON="$PWD/.venv/bin/python"
   export PASARELA_PYTHON
 fi
 
-[ -d node_modules ] || npm install
+if ! command -v pnpm >/dev/null 2>&1; then
+  echo "pnpm is not installed. Run: corepack enable pnpm (or see https://pnpm.io/installation)" >&2
+  exit 1
+fi
+[ -d node_modules ] || pnpm install --frozen-lockfile
 
-exec npm run tauri dev
+exec pnpm tauri dev

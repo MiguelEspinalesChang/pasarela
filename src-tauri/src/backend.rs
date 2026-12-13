@@ -2,7 +2,7 @@
 
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::Path;
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -101,8 +101,7 @@ impl Adapter {
         F: Fn(Output) + Send + Sync + 'static,
         X: FnOnce(Option<i32>, bool) + Send + 'static,
     {
-        let mut child = Command::new(python)
-            .arg(script)
+        let mut child = crate::python::adapter_command(python, script)
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -159,10 +158,11 @@ impl Adapter {
     /// Asks the adapter to quit (command + EOF), then kills it after `grace`.
     /// Returns true once the process has exited; false if it is still alive after the kill.
     pub fn stop(&self, grace: Duration) -> bool {
+        // The deadline starts before the quit message, so the kill always comes on time.
+        let deadline = Instant::now() + grace;
         self.stopping.store(true, Ordering::SeqCst);
         let _ = self.send(r#"{"cmd":"quit"}"#);
         self.stdin.lock().unwrap().take();
-        let deadline = Instant::now() + grace;
         let mut killed = false;
         loop {
             if self.has_exited() {
@@ -180,8 +180,9 @@ impl Adapter {
     }
 
     /// True once the process has exited (it may not be reaped by the reader yet).
+    /// A failed status query is not proof of exit.
     pub fn has_exited(&self) -> bool {
-        !matches!(self.child.lock().unwrap().try_wait(), Ok(None))
+        matches!(self.child.lock().unwrap().try_wait(), Ok(Some(_)))
     }
 
     /// Immediate kill, used on app exit.
@@ -321,6 +322,19 @@ mod tests {
         )
         .unwrap();
         (adapter, out_rx, exit_rx, dir)
+    }
+
+    #[test]
+    fn adapter_ignores_python_environment_variables() {
+        // PYTHONPATH / PYTHONSTARTUP from the user's environment must not change the adapter.
+        let (_adapter, out, _exit, _dir) = spawn_script(
+            "import sys, json\n\
+             print(json.dumps({'event': 'log', 'message': str(sys.flags.ignore_environment)}), flush=True)\n",
+        );
+        assert_eq!(
+            out.recv_timeout(Duration::from_secs(5)).unwrap(),
+            r#"{"event":"log","message":"1"}"#
+        );
     }
 
     #[test]

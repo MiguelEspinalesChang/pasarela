@@ -15,9 +15,9 @@ Thanks for helping! Pasarela is a community project that gives Mac users a simpl
 2. Make focused changes, with tests for new behavior.
 3. Run the checks:
    ```sh
-   npm run build
-   npm run test:ui
-   npm run test:py
+   pnpm build
+   pnpm test:ui
+   pnpm test:py
    (cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test)
    ```
 4. Use [Conventional Commits](https://www.conventionalcommits.org): `feat: …`, `fix: …`, `docs: …`.
