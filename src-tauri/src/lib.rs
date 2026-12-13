@@ -2,6 +2,7 @@ mod applog;
 mod backend;
 mod commands;
 mod files;
+mod links;
 mod python;
 
 use std::path::PathBuf;
@@ -179,6 +180,8 @@ pub fn run() {
             commands::list_devices,
             commands::start_server,
             commands::stop_server,
+            commands::open_link,
+            commands::reveal_log_file,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Pasarela")

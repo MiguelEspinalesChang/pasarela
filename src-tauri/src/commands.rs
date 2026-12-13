@@ -217,3 +217,29 @@ pub async fn stop_server(app: AppHandle) -> Result<(), String> {
     })
     .await
 }
+
+/// Opens one of the fixed project links (see `links.rs`) in the default browser.
+#[tauri::command]
+pub fn open_link(target: String) -> Result<(), String> {
+    let url = crate::links::link_url(&target).ok_or_else(|| format!("unknown link: {target}"))?;
+    std::process::Command::new("open")
+        .arg(url)
+        .spawn()
+        .map(|_| ())
+        .map_err(|err| format!("could not open the browser: {err}"))
+}
+
+/// Shows the log file in Finder.
+#[tauri::command]
+pub fn reveal_log_file(app: AppHandle) -> Result<(), String> {
+    let log = app.state::<AppState>().log.lock().unwrap().clone();
+    let path = log
+        .map(|log| log.path().to_path_buf())
+        .ok_or("the log file is not available")?;
+    std::process::Command::new("open")
+        .arg("-R")
+        .arg(path)
+        .spawn()
+        .map(|_| ())
+        .map_err(|err| format!("could not open Finder: {err}"))
+}

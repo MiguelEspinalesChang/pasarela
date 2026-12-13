@@ -11,7 +11,7 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "test:py": "python3 -m unittest discover -s tests/python -v",
-    "test:ui": "node --experimental-strip-types --test tests/ui/mascot.test.ts tests/ui/controls.test.ts tests/ui/transfer.test.ts"
+    "test:ui": "node --experimental-strip-types --test tests/ui/mascot.test.ts tests/ui/controls.test.ts tests/ui/transfer.test.ts tests/ui/navigation.test.ts"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0"

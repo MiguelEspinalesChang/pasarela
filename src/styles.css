@@ -115,6 +115,41 @@
   transition: width 0.2s linear;
 }
 
+/* The page title only receives focus programmatically on navigation: no ring. */
+#help-title:focus {
+  outline: none;
+}
+
+.breadcrumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: 0.75rem;
+}
+.breadcrumb + .breadcrumb::before {
+  content: "›";
+  margin-right: 0.375rem;
+  color: var(--color-muted);
+}
+.breadcrumb-link {
+  color: var(--color-accent);
+  border-radius: 0.25rem;
+}
+.breadcrumb-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.breadcrumb-current {
+  font-weight: 600;
+  color: var(--color-ink);
+}
+.link-button {
+  color: var(--color-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .toasts {
   position: fixed;
   right: 1.25rem;

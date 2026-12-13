@@ -1,8 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { selectCompanion } from "./mascot";
 import { serverButton } from "./controls";
+import { breadcrumbs, type View } from "./navigation";
 import { addSpan, coveredBytes, fileProgress, transferEnded, type Span } from "./transfer";
 import type { DbiEventEnvelope, Device, EnvStatus, FileEntry, ServerStatus } from "./types";
 
@@ -279,6 +281,44 @@ function renderFooter() {
 }
 
 // ---------------------------------------------------------------------------
+// Navigation
+// ---------------------------------------------------------------------------
+
+let currentView: View = "home";
+
+function renderBreadcrumbs() {
+  const list = $("breadcrumbs");
+  list.replaceChildren();
+  for (const crumb of breadcrumbs(currentView)) {
+    const item = el("li", "breadcrumb");
+    if (crumb.current) {
+      const here = el("span", "breadcrumb-current", crumb.label);
+      here.setAttribute("aria-current", "page");
+      item.append(here);
+    } else {
+      const link = el("button", "breadcrumb-link", crumb.label);
+      link.addEventListener("click", () => showView(crumb.view));
+      item.append(link);
+    }
+    list.append(item);
+  }
+}
+
+/** Switches between the home screen and the help page. Server state is untouched. */
+function showView(view: View) {
+  currentView = view;
+  $("home-view").classList.toggle("hidden", view !== "home");
+  $("help-view").classList.toggle("hidden", view !== "help");
+  const helpButton = $("help-open");
+  helpButton.classList.toggle("text-ink", view === "help");
+  if (view === "help") helpButton.setAttribute("aria-current", "page");
+  else helpButton.removeAttribute("aria-current");
+  renderBreadcrumbs();
+  // Move focus to the new page so keyboard and screen-reader users land in it.
+  (view === "help" ? $("help-title") : helpButton).focus();
+}
+
+// ---------------------------------------------------------------------------
 // Actions
 // ---------------------------------------------------------------------------
 
@@ -475,6 +515,17 @@ window.addEventListener("DOMContentLoaded", async () => {
   $("clear-files").addEventListener("click", clearFiles);
   $("toggle-server").addEventListener("click", toggleServer);
   $("env-retry").addEventListener("click", checkEnvironment);
+  $("help-open").addEventListener("click", () => showView("help"));
+  $("help-back").addEventListener("click", () => showView("home"));
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && currentView !== "home") showView("home");
+  });
+  $("help-issues").addEventListener("click", () => call("open_link", { target: "issues" }));
+  $("help-repo").addEventListener("click", () => call("open_link", { target: "repo" }));
+  $("help-log").addEventListener("click", () => call("reveal_log_file"));
+  getVersion()
+    .then((version) => ($("app-version").textContent = `v${version}`))
+    .catch(() => undefined);
   $("env-copy").addEventListener("click", () => navigator.clipboard.writeText(state.env?.hint ?? ""));
 
   const dropZone = $("drop-zone");

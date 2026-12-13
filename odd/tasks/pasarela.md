@@ -14,6 +14,7 @@ Full specification: `../PASARELA.md` (sections referenced as §N).
 - S6 (§7): UI — status pill, devices panel, drop zone + Add files / Add folder, file list with lock while running, honest progress, Start/Stop rules, error states, collapsible log, environment banner. Tailwind v4 via `@tailwindcss/vite`.
 - S7 (§9): Verification — Rust unit tests, Python fake-device tests, manual hardware checks, bundle from Finder.
 - S8 (v1.0, L13): "para la vercion 1.0 arregla que anque este corriendo en build siempre vamos a guardar los logs en un archivo pequeno que no haga ruido y no sea muy pesado." Persistent log file also in release builds, quiet (no extra UI noise) and size-capped (rotation).
+- S10 (L17, L18): "agrega un apatado de ayuda y agradecimiento donde salga la vercion tambien del app y para cualquer duda pon el link de git. no pongas mi correo ni nada comprometedor." + "agrega un menu bread crumbs para major experiencia y pueda regresar al inicio". Help page with app version, GitHub link for questions, thanks; breadcrumb back to Home.
 - S9 (final release, L13): "para la vercion final el instalador de silcone descargue y cargue todas las dependencias que necesitamos o informq al usuario lo que se requiere para que funcione." The Apple Silicon installer either fetches and sets up every runtime dependency (Python, pyusb, libusb) or tells the user exactly what is required.
 
 ## Tasks
@@ -28,7 +29,8 @@ Full specification: `../PASARELA.md` (sections referenced as §N).
 | T6  | S6    | inline | done | UI + mascot (see `mascot-interface.md`); folder picker fix |
 | T7  | S7    | inline | done; icon in Finder/Dock pending user look | real console (L12, L15); `tauri build` → `.app` 13 MB + `.dmg` 8 MB, adhoc-signed, launched, no orphans (L16) |
 | T8  | S8    | inline | done | `src-tauri/src/applog.rs`, 6 cargo tests; release bundle wrote `~/Library/Logs/dev.pasarela.app/pasarela.log` (L16) |
-| T9  | S9    | —      | pending (final release) | — |
+| T10 | S10   | inline | done | help page + breadcrumbs; links allowlisted in Rust (`links.rs`, 2 tests); `navigation.ts` 2 tests; headless render (L18) |
+| T9  | S9    | —      | next: option 1 (bundle everything) | — |
 
 ## Log
 
@@ -48,3 +50,5 @@ Full specification: `../PASARELA.md` (sections referenced as §N).
 - L14 (2026-12-13, Codex review of uncommitted changes): 2 × P2, both verified in code and fixed. (1) `progress` did not refresh activity, so a range >2 s dropped the bar mid-transfer → `transferEnded(..., inFlight)` plus activity on each progress. (2) File % summed bytes per range, so repeated/overlapping reads could show 100% early → UI keeps merged spans (`addSpan`/`coveredBytes` in `src/transfer.ts`); footer "Sent" still counts all traffic. RED (missing helpers) → GREEN: ui 24, unittest 37, cargo 21, tsc, build.
 - L15 (2026-12-13, user): "las pruebas con la consola pasaron. y la carpeta se compation bien. tacha esas tareas y continua con las demas" — hardware checks passed: "sent" toast, quiet idle disconnect, device watcher states (T3), whole-folder sharing (L7 fix). Next: native bundle (T7, mascot T5), T8 log file, `.atl/` ignored.
 - L16 (2026-12-13, progress): native bundle built and launched from `target/release/bundle` (no orphan adapters on quit). Outside the dev `.venv`, Homebrew python3 lacks pyusb; the app falls back to `/usr/bin/python3` 3.9.6, which has it on this Mac — input for T9 (other Macs may have neither). T8: persistent log file in every build, `~/Library/Logs/dev.pasarela.app/pasarela.log`, 512 KB cap + one `.1` rotation (~1 MB max), only meaningful events (no range/progress/devices). No new dependencies. Tests were written together with the module (no separate RED run). Checks: cargo 27, clippy -D warnings, fmt, unittest 37, ui 24, build.
+- L17 (2026-12-13, user): "has la opcion 1 aunque pese mas. trata de empaquetar todo lo mas que se pueda sin comprometer la instalacion. ademas antes de esa tarea agrega un apatado de ayuda y agradecimiento donde salga la vercion tambien del app y para cualquer duda pon el link de git. no pongas mi correo ni nada comprometedor."
+- L18 (2026-12-13, user, mid-task): "agrega un menu bread crumbs para major experiencia y pueda regresar al inicio" — the app had a single screen, so help became its own page (was a modal) with `Home › Help & thanks`; Home, "Back to home" and Escape return. No personal data: only the public repo URL. Links open through `open_link` with a fixed allowlist (the webview never passes a URL); "Show log file" reveals the T8 log in Finder. Checks: ui 26, cargo 29, clippy -D warnings, tsc, build; rendered headless with a mocked Tauri API.
