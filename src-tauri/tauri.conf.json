@@ -33,7 +33,8 @@
       "resources/dbi_server.py": "resources/dbi_server.py"
     },
     "macOS": {
-      "minimumSystemVersion": "12.0"
+      "minimumSystemVersion": "12.0",
+      "signingIdentity": "-"
     }
   }
 }
