@@ -1,0 +1,23 @@
+[package]
+name = "pasarela"
+version = "0.1.0"
+description = "USB file bridge for DBI consoles"
+edition = "2021"
+license = "GPL-3.0-only"
+repository = "https://github.com/MiguelEspinalesChang/pasarela"
+
+[lib]
+name = "pasarela_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+rfd = "0.18"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"

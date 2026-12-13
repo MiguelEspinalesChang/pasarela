@@ -1,0 +1,130 @@
+<p align="center">
+  <img src="public/mascot/pasarela-welcome.png" alt="Pasarela mascot" width="160" />
+</p>
+
+<h1 align="center">Pasarela</h1>
+
+<p align="center">
+  A community-made macOS app to send files to a console running <a href="https://github.com/rashevskyv/dbi">DBI</a> over USB-C.<br/>
+  <em>Pasarela</em> is Spanish for "footbridge": a bridge between your Mac and your console.
+</p>
+
+---
+
+## Why
+
+DBI's official USB backend (`dbibackend`) is a Python script with a Tk window. On macOS, it works from the terminal, but it is awkward when you want to send many files. Pasarela is a **community project** that gives Mac users a simple, native-feeling alternative:
+
+- Pick files or whole folders (recursively) and press **Start**.
+- See which consoles are connected and whether they are ready, before you start.
+- Watch real transfer traffic and speed, without invented percentages.
+- The app reconnects on its own when the cable is unplugged and plugged back in.
+
+> Pasarela is not affiliated with DBI's author or with any console manufacturer. Use it only with content you are legally allowed to use.
+
+## Features
+
+| | |
+|---|---|
+| 📁 **Files and folders** | A single native picker for files *and* folders, or drag and drop onto the window. Folders are added recursively, hidden files are skipped, and duplicate names get a unique suffix such as `game (2).nsp`. |
+| 🔌 **Device check** | Each connected console is labeled **Ready**, **In use by another app** or **Open DBI → Run DBIbackend**. |
+| 📊 **Honest progress** | Shows the bytes actually sent per file, the speed and the total. |
+| 🔁 **Robust protocol** | Validates every request before answering, recovers from broken transfers and stops cleanly. |
+| 🎀 **Mascot** | Pasarela, the mascot, reacts to the real app state: welcome, connecting, sharing or error. |
+| 🌓 **Native look** | Light and dark mode, keyboard focus and reduced-motion support. |
+
+## Requirements
+
+- macOS 12 or later (Apple Silicon or Intel)
+- [Homebrew](https://brew.sh)
+- Python 3 with `pyusb`, and `libusb`
+
+```sh
+brew install libusb
+python3 -m venv ~/Library/Application\ Support/Pasarela/venv
+~/Library/Application\ Support/Pasarela/venv/bin/pip install pyusb
+```
+
+Pasarela looks for Python in that virtual environment first, then in the Homebrew and system locations. If something is missing, the app shows these same commands.
+
+## Usage
+
+1. On the console, open **DBI** and choose **Run DBIbackend**. The exact menu name depends on your DBI version.
+2. Connect the console to your Mac with a USB-C cable.
+3. In Pasarela, add files or folders. The console card should say **Ready**.
+4. Press **Start**. The files appear in DBI. Install them from the console.
+5. Press **Stop** when you are done.
+
+The file list is locked while the server runs. To change it, stop the server, edit the list and start again.
+
+## Development
+
+You need [Node.js](https://nodejs.org) 22 or later, [Rust](https://rustup.rs) (stable), and the requirements above.
+
+```sh
+git clone https://github.com/MiguelEspinalesChang/pasarela.git
+cd pasarela
+npm install
+
+# Optional: a project-local Python for development
+python3 -m venv .venv && .venv/bin/pip install pyusb
+
+PASARELA_PYTHON="$PWD/.venv/bin/python" npm run tauri dev
+```
+
+### Tests
+
+```sh
+npm run test:py                           # Python adapter (fake USB device, no hardware)
+npm run test:ui                           # mascot/state logic (node:test)
+(cd src-tauri && cargo test)              # Rust core
+npm run build                             # type-check and build the frontend
+```
+
+### Build the app
+
+```sh
+npm run tauri build    # produces Pasarela.app and a .dmg in src-tauri/target/release/bundle
+```
+
+The app is not signed or notarized. On another Mac, open it the first time with **right-click → Open**, or run `xattr -dr com.apple.quarantine Pasarela.app`.
+
+## How it works
+
+```
+┌─────────────── Pasarela.app ───────────────┐
+│  UI (TypeScript + Tailwind CSS)            │
+│     ▲ events               │ commands      │
+│  Rust core (Tauri 2)                       │
+│     ▲ JSON lines (stdout)  │ JSON (stdin)  │
+│  python3 dbi_server.py  (child process)    │
+└──────────────────────┬─────────────────────┘
+                       │ pyusb / libusb
+                       ▼
+               Console running DBI
+```
+
+| Part | Path | Role |
+|---|---|---|
+| Adapter | `src-tauri/resources/dbi_server.py` | Implements the DBI USB protocol (`LIST`, `FILE_RANGE`, `EXIT`) without a GUI. Also has `--watch` (device detection) and `--check` (environment check) modes. |
+| Core | `src-tauri/src/` | Builds the file list, finds Python, manages the adapter and watcher processes, and exposes Tauri commands. |
+| UI | `index.html`, `src/` | Single-window interface and mascot. |
+| Spec | `odd/` | Design notes and task logs. |
+
+## Contributing
+
+Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) first. In short:
+
+- Open an issue before large changes.
+- Work on a branch and open a pull request against `main`. Direct pushes to `main` are blocked.
+- Keep tests green and add tests for new behavior.
+- Use [Conventional Commits](https://www.conventionalcommits.org).
+
+## Credits
+
+- [DBI](https://github.com/rashevskyv/dbi) by rashevskyv. Pasarela's adapter is an independent implementation of the USB protocol used by the official `dbibackend` script. It contains no code from DBI.
+- Built with [Tauri](https://tauri.app), [Tailwind CSS](https://tailwindcss.com), [pyusb](https://github.com/pyusb/pyusb) and [libusb](https://libusb.info).
+
+## License
+
+Pasarela is free software under the [GNU General Public License v3.0](LICENSE). You can use, study, share and modify it. If you distribute a modified version, you must publish its source code under the same license.

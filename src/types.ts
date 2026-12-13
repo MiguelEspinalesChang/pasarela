@@ -1,0 +1,45 @@
+export interface FileEntry {
+  name: string;
+  path: string;
+  size: number;
+}
+
+export type DeviceState = "ready" | "busy" | "wrong_mode";
+
+export interface Device {
+  id: string;
+  vid: string;
+  pid: string;
+  state: DeviceState;
+  serial: string | null;
+}
+
+export interface EnvStatus {
+  ok: boolean;
+  python?: string;
+  message?: string;
+  hint?: string;
+}
+
+/** Events forwarded by the Rust core from the adapter (plus `stopped` and `log`). */
+export type DbiEvent =
+  | { event: "ready"; count: number }
+  | { event: "waiting" }
+  | { event: "connected" }
+  | { event: "list"; count: number }
+  | { event: "range"; name: string; offset: number; size: number }
+  | { event: "progress"; name: string; bytes: number }
+  | { event: "range_done"; name: string; size: number }
+  | { event: "disconnected" }
+  | { event: "exit" }
+  | { event: "error"; message: string }
+  | { event: "fatal"; message: string }
+  | { event: "stopped"; code: number | null; expected: boolean }
+  | { event: "log"; message: string };
+
+export interface DbiEventEnvelope {
+  session: number;
+  payload: DbiEvent;
+}
+
+export type ServerStatus = "stopped" | "starting" | "waiting" | "connected" | "transferring" | "error";

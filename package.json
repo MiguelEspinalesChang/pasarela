@@ -1,0 +1,25 @@
+{
+  "name": "pasarela",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "tauri": "tauri",
+    "test:py": "python3 -m unittest discover -s tests/python -v",
+    "test:ui": "node --experimental-strip-types --test tests/ui/mascot.test.ts"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.13.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@tauri-apps/cli": "^2.13.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  },
+  "license": "GPL-3.0-only"
+}

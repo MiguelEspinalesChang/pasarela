@@ -1,0 +1,168 @@
+mod backend;
+mod commands;
+mod files;
+mod python;
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde::Serialize;
+use tauri::path::BaseDirectory;
+use tauri::{AppHandle, Emitter, Manager, RunEvent};
+
+use backend::{Adapter, DbiEvent, Device, Output};
+use files::FileList;
+use python::PythonEnv;
+
+pub const STOP_GRACE: Duration = Duration::from_secs(1);
+
+#[derive(Default)]
+pub struct AppState {
+    files: Mutex<FileList>,
+    /// Running server adapter and its session id.
+    server: Mutex<Option<(u64, Arc<Adapter>)>>,
+    /// Running device watcher and its generation id.
+    watcher: Mutex<Option<(u64, Arc<Adapter>)>>,
+    watcher_gen: AtomicU64,
+    devices: Mutex<Vec<Device>>,
+    session: AtomicU64,
+    env: Mutex<Option<PythonEnv>>,
+    script: Mutex<Option<PathBuf>>,
+}
+
+/// Payload of the `dbi-event` UI event.
+#[derive(Clone, Serialize)]
+struct Envelope {
+    session: u64,
+    payload: DbiEvent,
+}
+
+fn emit_dbi(app: &AppHandle, session: u64, payload: DbiEvent) {
+    let _ = app.emit("dbi-event", Envelope { session, payload });
+}
+
+fn emit_log(app: &AppHandle, message: impl Into<String>) {
+    let state = app.state::<AppState>();
+    let session = state.session.load(Ordering::SeqCst);
+    emit_dbi(
+        app,
+        session,
+        DbiEvent::Log {
+            message: message.into(),
+        },
+    );
+}
+
+fn script_path(app: &AppHandle) -> Result<PathBuf, String> {
+    app.state::<AppState>()
+        .script
+        .lock()
+        .unwrap()
+        .clone()
+        .ok_or_else(|| "adapter script not found in app resources".to_string())
+}
+
+/// Starts the device watcher unless it or the server is already running.
+pub(crate) fn start_watcher(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    if state.server.lock().unwrap().is_some() {
+        return;
+    }
+    let mut watcher = state.watcher.lock().unwrap();
+    if watcher.is_some() {
+        return;
+    }
+    let (Some(env), Ok(script)) = (state.env.lock().unwrap().clone(), script_path(app)) else {
+        return;
+    };
+
+    let on_output = {
+        let app = app.clone();
+        move |output: Output| match output {
+            Output::Event(DbiEvent::Devices { items }) => {
+                *app.state::<AppState>().devices.lock().unwrap() = items.clone();
+                let _ = app.emit("devices-event", serde_json::json!({ "items": items }));
+            }
+            Output::Event(DbiEvent::Fatal { message } | DbiEvent::Error { message }) => {
+                emit_log(&app, format!("Device watcher: {message}"))
+            }
+            Output::Event(_) => {}
+            Output::Stderr(line) => emit_log(&app, format!("watcher: {line}")),
+        }
+    };
+    let generation = state.watcher_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    let on_exit = {
+        let app = app.clone();
+        move |code: Option<i32>, expected: bool| {
+            let state = app.state::<AppState>();
+            {
+                let mut watcher = state.watcher.lock().unwrap();
+                if matches!(watcher.as_ref(), Some((id, _)) if *id == generation) {
+                    watcher.take();
+                }
+            }
+            state.devices.lock().unwrap().clear();
+            let _ = app.emit("devices-event", serde_json::json!({ "items": [] }));
+            if !expected {
+                emit_log(
+                    &app,
+                    format!("Device watcher stopped unexpectedly (code {code:?})"),
+                );
+            }
+        }
+    };
+
+    match Adapter::spawn(&env.python, &script, &["--watch"], on_output, on_exit) {
+        Ok(adapter) => *watcher = Some((generation, Arc::new(adapter))),
+        Err(err) => {
+            drop(watcher);
+            emit_log(app, format!("Could not start device watcher: {err}"));
+        }
+    }
+}
+
+/// Stops the watcher and waits for it, so the server can own the USB device.
+pub(crate) fn stop_watcher(app: &AppHandle) {
+    let watcher = app.state::<AppState>().watcher.lock().unwrap().take();
+    if let Some((_, watcher)) = watcher {
+        watcher.stop(STOP_GRACE);
+    }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .manage(AppState::default())
+        .setup(|app| {
+            let script = app
+                .path()
+                .resolve("resources/dbi_server.py", BaseDirectory::Resource)?;
+            *app.state::<AppState>().script.lock().unwrap() = Some(script);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::check_environment,
+            commands::pick_paths,
+            commands::add_paths,
+            commands::remove_file,
+            commands::clear_files,
+            commands::list_files,
+            commands::list_devices,
+            commands::start_server,
+            commands::stop_server,
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building Pasarela")
+        .run(|app, event| {
+            if matches!(event, RunEvent::ExitRequested { .. } | RunEvent::Exit) {
+                let state = app.state::<AppState>();
+                let server = state.server.lock().unwrap().take();
+                let watcher = state.watcher.lock().unwrap().take();
+                for (_, adapter) in server.into_iter().chain(watcher) {
+                    adapter.kill();
+                }
+            }
+        });
+}

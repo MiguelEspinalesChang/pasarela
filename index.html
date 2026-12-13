@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Pasarela</title>
+    <link rel="preload" as="image" href="/mascot/pasarela-welcome.png" />
+    <link rel="stylesheet" href="/src/styles.css" />
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body class="h-screen select-none overflow-hidden bg-surface text-ink antialiased">
+    <div class="flex h-full flex-col">
+      <!-- Header -->
+      <header class="flex items-center justify-between border-b border-line px-5 py-3">
+        <div class="flex items-baseline gap-2">
+          <span class="text-lg font-semibold tracking-tight">Pasarela</span>
+          <span class="text-xs text-muted">USB file bridge for DBI</span>
+        </div>
+        <div
+          id="status-pill"
+          class="flex items-center gap-2 rounded-full border border-line px-3 py-1 text-xs font-medium"
+          role="status"
+        >
+          <span id="status-dot" class="size-2 rounded-full bg-idle"></span>
+          <span id="status-text">Stopped</span>
+        </div>
+      </header>
+
+      <!-- Environment banner -->
+      <section id="env-banner" class="hidden border-b border-danger/30 bg-danger/10 px-5 py-3 text-sm">
+        <p class="font-medium text-danger">Python with pyusb and libusb is required</p>
+        <p id="env-message" class="mt-1 text-muted"></p>
+        <pre id="env-hint" class="mt-2 select-text overflow-x-auto rounded-lg bg-panel p-2 font-mono text-xs"></pre>
+        <div class="mt-2 flex gap-2">
+          <button id="env-copy" class="btn-secondary">Copy commands</button>
+          <button id="env-retry" class="btn-secondary">Check again</button>
+        </div>
+      </section>
+
+      <main class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-5">
+        <!-- Companion -->
+        <section id="companion" class="companion flex shrink-0 items-center gap-4 rounded-2xl border border-line bg-panel/60 px-4 py-3">
+          <img
+            id="companion-img"
+            class="companion-img pointer-events-none shrink-0 object-contain"
+            src="/mascot/pasarela-welcome.png"
+            width="96"
+            height="144"
+            alt=""
+            aria-hidden="true"
+            draggable="false"
+          />
+          <div class="min-w-0">
+            <h1 id="companion-title" class="text-base font-semibold">Welcome to Pasarela</h1>
+            <p id="companion-text" class="mt-0.5 text-sm text-muted">Add files or folders to get started.</p>
+            <div id="companion-devices" class="mt-3 flex flex-wrap gap-2"></div>
+            <p id="devices-note" class="mt-2 hidden text-xs text-warn"></p>
+          </div>
+        </section>
+
+        <!-- Files -->
+        <section class="flex min-h-64 flex-1 flex-col">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex min-w-0 items-baseline gap-2">
+              <h2 class="section-title">Files</h2>
+              <span id="files-summary" class="truncate text-xs text-muted"></span>
+              <span id="files-lock" class="hidden text-xs text-muted" title="The list is locked while the server is running">🔒 Locked</span>
+            </div>
+            <div class="flex shrink-0 gap-2">
+              <button id="add-paths" class="btn-secondary">Add files or folders…</button>
+              <button id="clear-files" class="btn-ghost">Clear</button>
+            </div>
+          </div>
+
+          <div
+            id="drop-zone"
+            class="mt-2 flex min-h-36 flex-1 flex-col overflow-hidden rounded-2xl border-2 border-dashed border-line transition-colors"
+          >
+            <div id="drop-empty" class="m-auto p-6 text-center text-sm text-muted">
+              <p class="text-2xl" aria-hidden="true">⇣</p>
+              <p class="mt-1 text-base font-medium text-ink">Drop files or folders here</p>
+              <p class="mt-1">Folders are added recursively. Hidden files are skipped.</p>
+            </div>
+            <ul id="file-list" class="hidden divide-y divide-line overflow-y-auto"></ul>
+          </div>
+        </section>
+
+        <!-- Log -->
+        <details id="log-panel" class="shrink-0 rounded-2xl border border-line">
+          <summary class="cursor-pointer rounded-2xl px-3 py-2 text-xs font-medium text-muted">Log</summary>
+          <pre id="log" class="max-h-40 select-text overflow-y-auto px-3 pb-3 font-mono text-[11px] leading-relaxed text-muted"></pre>
+        </details>
+      </main>
+
+      <!-- Footer -->
+      <footer class="flex items-center justify-between gap-4 border-t border-line px-5 py-3">
+        <div class="flex min-w-0 items-center gap-4">
+          <div class="stat">
+            <span class="stat-label">Speed</span>
+            <span id="speed" class="stat-value">0.0 MB/s</span>
+          </div>
+          <div class="stat">
+            <span class="stat-label">Sent</span>
+            <span id="total" class="stat-value">0 B</span>
+          </div>
+          <p id="notice" class="min-w-0 truncate text-xs" role="alert"></p>
+        </div>
+        <button id="toggle-server" class="btn-primary" disabled>Start</button>
+      </footer>
+    </div>
+  </body>
+</html>

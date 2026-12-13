@@ -1,0 +1,37 @@
+# Pasarela — feature log
+
+Objective: build Pasarela v1, a macOS Tauri 2 app that serves files to a DBI console over USB through a headless Python adapter.
+Branch: `feat/initial-app` · Delivery: ask-on-risk · Runners: `python3 -m unittest`, `cargo test`, `npm run build`.
+Full specification: `../PASARELA.md` (sections referenced as §N).
+
+## Specs
+
+- S1 (§1, §3): Tauri 2 + Rust core + vanilla TS/Vite frontend with Tailwind CSS v4, and a headless Python adapter `dbi_server.py`. "la aplicaion tiene que tener una interface moderna y funcional con solo lo necesario."
+- S2 (§2, §5): Adapter implements the DBI protocol (LIST, FILE_RANGE, EXIT; `0x057E:0x3000`; EP OUT `0x01` / IN `0x81`; header `<4sIII`), JSON-lines contract on stdin/stdout, validation before commit, recovery by reconnect, short USB timeouts for stop, EOF/quit shutdown, libusb explicit loading, `--check` mode.
+- S3 (§4): File list rules — recursive folders, skip hidden, unique names `game (2).nsp`, duplicate path no-op, reject names with `\n`/`\r`, list frozen while server runs.
+- S4 (§5 Detección, §6, §7): Device watcher `--watch` with states `ready` / `busy` / `wrong_mode`; "validemos los dispositivos que tengan acceso o estan conectados cuando se esta haciendo la seneccion."; never runs at the same time as the server.
+- S5 (§6): Rust core — python discovery (venv first), child lifecycle (single instance, wait, stderr to log, session_id, kill on exit), Tauri commands table, minimal capabilities and CSP.
+- S6 (§7): UI — status pill, devices panel, drop zone + Add files / Add folder, file list with lock while running, honest progress, Start/Stop rules, error states, collapsible log, environment banner. Tailwind v4 via `@tailwindcss/vite`.
+- S7 (§9): Verification — Rust unit tests, Python fake-device tests, manual hardware checks, bundle from Finder.
+
+## Tasks
+
+| ID  | Specs | Route  | Status                                   | Evidence |
+| --- | ----- | ------ | ---------------------------------------- | -------- |
+| T1  | S1    | inline | done                                     | c6c0aec; `npm run build` OK |
+| T2  | S2    | inline | done                                     | 8a5e2b1; 26 unittest OK; `--check`/`--watch`/serve smoke on real libusb |
+| T3  | S4    | inline | adapter done; Rust side written, uncompiled | 8a5e2b1 (watcher tests) |
+| T4  | S3    | inline | written, blocked: Rust toolchain missing | `src-tauri/src/files.rs` (uncommitted) |
+| T5  | S5    | inline | written, blocked: Rust toolchain missing | `src-tauri/src/{lib,commands,backend,python}.rs` (uncommitted) |
+| T6  | S6    | inline | done (UI), pending integration with T5   | 5572391; `npm run build` OK |
+| T7  | S7    | inline | pending: needs Rust + console hardware    | icons generated |
+
+## Log
+
+- L1 (2026-12-12, user, original request): "necesito que me ayudes a platear una aplicacion de rust para mac. esta consiste en usar las librerias de python libusb python-tk pip3 install pyusb curl -LO https://raw.githubusercontent.com/rashevskyv/dbi/main/dbibackend python3 dbibackend la idea es hacer un aplicacion sensilla donde abra un puerto de trasferencia yo indique la carpeta o los archivos que quiero compartir. esto ya lo probe en mi maquina y hice los comandos desde la termninal y pude compartir un archivo pero la idea es compartir varios a otras maquinas o consolas externas que se conectan via usb-c a mi maquina. la aplicaion tiene que tener una interface moderna y funcional con solo lo necesario."
+- L2 (2026-12-12, decisions): wrap Python (not native Rust); own headless adapter; Tauri 2; list frozen while running (v1).
+- L3 (2026-12-12, user): "ok si ya estamos usando node. agreguemos intefaces con tailwindcss y validemos los dispositivos que tengan acceso o estan conectados cuando se esta haciendo la seneccion."
+- L4 (2026-12-12, user): "ok inicia con el proyecto."
+- L5 (2026-12-12, env): node 22.19, npm 10.9, python3 3.15 (Homebrew, arm64), libusb at `/opt/homebrew/lib/libusb-1.0.dylib`. Missing: Rust toolchain (cargo/rustc), pyusb. T4/T5 blocked until Rust is installed (needs user approval). Engram mirror pending (tools unavailable in this session).
+- L6 (2026-12-12, progress): adapter + UI committed. Rust core and icons written but not compiled; waiting for user approval to install the Rust toolchain (rustup). Dev venv at `.venv` (gitignored) has pyusb; use `PASARELA_PYTHON=.venv/bin/python` in dev.
+- L7 (2026-12-12, user): "deten el proyecto. si corre pero no me deja seleccionar toda una carpeta para compartir" — repro: user used the "Add files" button; that panel only accepts files. Fix: single "Add files or folders…" button backed by `pick_paths` (rfd `pick_files_or_folders`), tauri-plugin-dialog removed. Checks: npm build OK, clippy clean, cargo test 20 OK, unittest 26 OK. Manual check of the panel pending (user).

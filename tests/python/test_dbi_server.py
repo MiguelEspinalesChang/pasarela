@@ -1,0 +1,362 @@
+"""Tests for the Pasarela DBI adapter, using a fake USB transport (no hardware)."""
+
+import io
+import json
+import os
+import struct
+import sys
+import tempfile
+import threading
+import unittest
+from contextlib import redirect_stdout
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(ROOT, "src-tauri", "resources"))
+
+import dbi_server as dbi  # noqa: E402
+
+
+def header(cmd_type, cmd_id, size, magic=b"DBI0"):
+    return struct.pack("<4sIII", magic, cmd_type, cmd_id, size)
+
+
+def request(cmd_id, size=0):
+    return header(dbi.CMD_TYPE_REQUEST, cmd_id, size)
+
+
+def ack(cmd_id=0, size=0):
+    return header(dbi.CMD_TYPE_ACK, cmd_id, size)
+
+
+def range_payload(name, offset, size, name_len=None):
+    raw = name.encode("utf-8")
+    return struct.pack("<IQI", size, offset, len(raw) if name_len is None else name_len) + raw
+
+
+class FakeTransport(dbi.Transport):
+    """Replays scripted console messages and records everything the host writes.
+
+    When the script runs out, it sets the stop event and reports a timeout,
+    so the session loop ends the same way a user-initiated stop would.
+    """
+
+    def __init__(self, inbound, stop, short_write_at=None):
+        self.inbound = list(inbound)
+        self.stop = stop
+        self.writes = []
+        self.closed = False
+        self.short_write_at = short_write_at
+
+    def read(self, size, timeout_ms):
+        if not self.inbound:
+            self.stop.set()
+            raise dbi.TransportTimeout()
+        item = self.inbound.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    def write(self, data, timeout_ms):
+        index = len(self.writes)
+        self.writes.append(bytes(data))
+        if self.short_write_at == index:
+            return len(data) - 1
+        return len(data)
+
+    def close(self):
+        self.closed = True
+
+
+class Recorder:
+    def __init__(self):
+        self.events = []
+
+    def __call__(self, event, **fields):
+        self.events.append({"event": event, **fields})
+
+    def names(self):
+        return [e["event"] for e in self.events]
+
+    def of(self, name):
+        return [e for e in self.events if e["event"] == name]
+
+
+class SessionTestCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = os.path.join(self.tmp.name, "game.nsp")
+        self.content = bytes(range(256)) * 16  # 4 KiB
+        with open(self.path, "wb") as f:
+            f.write(self.content)
+        self.files = {"game.nsp": self.path, "other.xci": self.path}
+        self.stop = threading.Event()
+        self.rec = Recorder()
+
+    def run_session(self, inbound, **kwargs):
+        self.transport = FakeTransport(inbound, self.stop, **kwargs)
+        session = dbi.Session(self.transport, self.files, self.rec, self.stop)
+        return session.run()
+
+
+class ListTests(SessionTestCase):
+    def test_list_sends_header_waits_ack_then_newline_terminated_names(self):
+        result = self.run_session([request(dbi.CMD_ID_LIST), ack(dbi.CMD_ID_LIST)])
+
+        body = b"game.nsp\nother.xci\n"
+        self.assertEqual(result, dbi.SESSION_STOPPED)
+        self.assertEqual(
+            self.transport.writes,
+            [header(dbi.CMD_TYPE_RESPONSE, dbi.CMD_ID_LIST, len(body)), body],
+        )
+        self.assertEqual(self.rec.of("list"), [{"event": "list", "count": 2}])
+
+    def test_empty_list_sends_zero_size_and_no_body(self):
+        self.files = {}
+        self.run_session([request(dbi.CMD_ID_LIST)])
+
+        self.assertEqual(
+            self.transport.writes, [header(dbi.CMD_TYPE_RESPONSE, dbi.CMD_ID_LIST, 0)]
+        )
+
+    def test_invalid_ack_resets_session(self):
+        result = self.run_session([request(dbi.CMD_ID_LIST), header(dbi.CMD_TYPE_ACK, 3, 0, b"XXXX")])
+
+        self.assertEqual(result, dbi.SESSION_RESET)
+        self.assertIn("invalid ACK", self.rec.of("error")[0]["message"])
+
+
+class FileRangeTests(SessionTestCase):
+    def range_request(self, payload):
+        return [request(dbi.CMD_ID_FILE_RANGE, len(payload)), payload]
+
+    def test_serves_requested_range(self):
+        payload = range_payload("game.nsp", offset=100, size=1000)
+        result = self.run_session(self.range_request(payload) + [ack(dbi.CMD_ID_FILE_RANGE)])
+
+        self.assertEqual(result, dbi.SESSION_STOPPED)
+        self.assertEqual(
+            self.transport.writes,
+            [
+                header(dbi.CMD_TYPE_ACK, dbi.CMD_ID_FILE_RANGE, len(payload)),
+                header(dbi.CMD_TYPE_RESPONSE, dbi.CMD_ID_FILE_RANGE, 1000),
+                self.content[100:1100],
+            ],
+        )
+        self.assertEqual(self.rec.names(), ["range", "progress", "range_done"])
+        self.assertEqual(self.rec.of("range")[0], {"event": "range", "name": "game.nsp", "offset": 100, "size": 1000})
+        self.assertEqual(self.rec.of("progress")[0]["bytes"], 1000)
+
+    def test_large_range_is_sent_in_one_mib_chunks(self):
+        big = os.path.join(self.tmp.name, "big.nsp")
+        with open(big, "wb") as f:
+            f.write(b"\xab" * (dbi.CHUNK_SIZE * 2 + 10))
+        self.files = {"big.nsp": big}
+        size = dbi.CHUNK_SIZE * 2 + 10
+        payload = range_payload("big.nsp", 0, size)
+        self.run_session(self.range_request(payload) + [ack()])
+
+        chunks = self.transport.writes[2:]
+        self.assertEqual([len(c) for c in chunks], [dbi.CHUNK_SIZE, dbi.CHUNK_SIZE, 10])
+        self.assertEqual([e["bytes"] for e in self.rec.of("progress")], [dbi.CHUNK_SIZE, dbi.CHUNK_SIZE * 2, size])
+
+    def test_unknown_file_emits_error_and_resets_without_response(self):
+        payload = range_payload("missing.nsp", 0, 10)
+        result = self.run_session(self.range_request(payload))
+
+        self.assertEqual(result, dbi.SESSION_RESET)
+        self.assertIn("unknown file: missing.nsp", self.rec.of("error")[0]["message"])
+        # Only the ACK was written: no RESPONSE promising bytes we cannot send.
+        self.assertEqual(len(self.transport.writes), 1)
+
+    def test_range_outside_file_is_rejected_before_response(self):
+        payload = range_payload("game.nsp", offset=4000, size=200)
+        result = self.run_session(self.range_request(payload))
+
+        self.assertEqual(result, dbi.SESSION_RESET)
+        self.assertIn("outside game.nsp", self.rec.of("error")[0]["message"])
+        self.assertEqual(len(self.transport.writes), 1)
+
+    def test_non_utf8_name_resets_session(self):
+        payload = struct.pack("<IQI", 1, 0, 2) + b"\xff\xfe"
+        result = self.run_session(self.range_request(payload))
+
+        self.assertEqual(result, dbi.SESSION_RESET)
+        self.assertIn("UTF-8", self.rec.of("error")[0]["message"])
+
+    def test_truncated_payload_resets_session(self):
+        payload = range_payload("game.nsp", 0, 10)
+        result = self.run_session([request(dbi.CMD_ID_FILE_RANGE, len(payload)), payload[:-3]])
+
+        self.assertEqual(result, dbi.SESSION_RESET)
+        self.assertIn("expected", self.rec.of("error")[0]["message"])
+
+    def test_payload_size_out_of_bounds_is_rejected(self):
+        result = self.run_session([request(dbi.CMD_ID_FILE_RANGE, 8)])
+
+        self.assertEqual(result, dbi.SESSION_RESET)
+        self.assertEqual(self.transport.writes, [])
+
+    def test_name_len_trims_trailing_bytes(self):
+        payload = range_payload("game.nsp", 0, 4) + b"\x00garbage"
+        self.run_session(self.range_request(payload) + [ack()])
+
+        self.assertEqual(self.rec.of("range")[0]["name"], "game.nsp")
+
+    def test_short_read_reports_error(self):
+        payload = range_payload("game.nsp", 0, 100)
+        inbound = self.range_request(payload) + [ack()]
+        self.transport = FakeTransport(inbound, self.stop)
+        session = dbi.Session(self.transport, self.files, self.rec, self.stop)
+        os.truncate(self.path, 0)
+        # The size check passes on a stat taken before truncation only if we patch stat;
+        # simulate the file shrinking between validation and reading instead.
+        real_stat = os.stat
+        os.stat = lambda p: type("S", (), {"st_size": 4096})()
+        try:
+            result = session.run()
+        finally:
+            os.stat = real_stat
+
+        self.assertEqual(result, dbi.SESSION_RESET)
+        self.assertIn("short read", self.rec.of("error")[0]["message"])
+
+    def test_short_write_is_treated_as_disconnect(self):
+        payload = range_payload("game.nsp", 0, 100)
+        result = self.run_session(self.range_request(payload) + [ack()], short_write_at=2)
+
+        self.assertEqual(result, dbi.SESSION_DISCONNECTED)
+        self.assertIn("short write", self.rec.of("error")[0]["message"])
+
+    def test_disconnect_mid_range(self):
+        payload = range_payload("game.nsp", 0, 100)
+        result = self.run_session(self.range_request(payload) + [dbi.TransportError("No such device")])
+
+        self.assertEqual(result, dbi.SESSION_DISCONNECTED)
+
+
+class SessionLoopTests(SessionTestCase):
+    def test_exit_command_replies_and_ends_session(self):
+        result = self.run_session([request(dbi.CMD_ID_EXIT)])
+
+        self.assertEqual(result, dbi.SESSION_EXIT)
+        self.assertEqual(self.transport.writes, [header(dbi.CMD_TYPE_RESPONSE, dbi.CMD_ID_EXIT, 0)])
+        self.assertEqual(self.rec.names(), ["exit"])
+
+    def test_headers_with_bad_magic_or_non_request_type_are_ignored(self):
+        result = self.run_session(
+            [header(0, dbi.CMD_ID_LIST, 0, b"NOPE"), header(dbi.CMD_TYPE_ACK, dbi.CMD_ID_LIST, 0), b"short"]
+        )
+
+        self.assertEqual(result, dbi.SESSION_STOPPED)
+        self.assertEqual(self.transport.writes, [])
+
+    def test_usb_error_while_idle_reports_disconnect(self):
+        result = self.run_session([dbi.TransportError("pipe error")])
+
+        self.assertEqual(result, dbi.SESSION_DISCONNECTED)
+
+    def test_stop_without_console_returns_promptly(self):
+        self.stop.set()
+        result = self.run_session([])
+
+        self.assertEqual(result, dbi.SESSION_STOPPED)
+
+
+class ServeTests(unittest.TestCase):
+    def test_waiting_is_emitted_once_then_connects_and_reconnects(self):
+        stop = threading.Event()
+        rec = Recorder()
+        devices = iter([None, None, "dev", "dev"])
+        sessions = []
+
+        def open_transport(device):
+            # First session: USB error. Second session: script ends -> stop.
+            inbound = [dbi.TransportError("unplugged")] if not sessions else []
+            transport = FakeTransport(inbound, stop)
+            sessions.append(transport)
+            return transport
+
+        real_interval = dbi.RECONNECT_INTERVAL_S
+        dbi.RECONNECT_INTERVAL_S = 0
+        try:
+            dbi.serve({}, rec, stop, lambda: next(devices), open_transport)
+        finally:
+            dbi.RECONNECT_INTERVAL_S = real_interval
+
+        self.assertEqual(rec.names(), ["waiting", "connected", "error", "disconnected", "connected"])
+        self.assertTrue(all(t.closed for t in sessions))
+
+
+class FileListTests(unittest.TestCase):
+    def test_rejects_newlines_duplicates_and_malformed_entries(self):
+        rec = Recorder()
+        files = dbi.parse_file_list(
+            [
+                {"name": "a.nsp", "path": "/a"},
+                {"name": "bad\nname.nsp", "path": "/b"},
+                {"name": "a.nsp", "path": "/c"},
+                {"name": "c.nsp"},
+                "junk",
+            ],
+            rec,
+        )
+
+        self.assertEqual(files, {"a.nsp": "/a"})
+        self.assertEqual(len(rec.of("error")), 4)
+
+
+class StdinTests(unittest.TestCase):
+    def test_wait_for_files_returns_list_and_ignores_noise(self):
+        stream = io.StringIO('garbage\n\n{"cmd":"set_files","files":[{"name":"a.nsp","path":"/a"}]}\n')
+        self.assertEqual(dbi.wait_for_files(stream, Recorder()), {"a.nsp": "/a"})
+
+    def test_wait_for_files_returns_none_on_quit_or_eof(self):
+        self.assertIsNone(dbi.wait_for_files(io.StringIO('{"cmd":"quit"}\n'), Recorder()))
+        self.assertIsNone(dbi.wait_for_files(io.StringIO(""), Recorder()))
+
+    def test_watch_stdin_sets_stop_on_quit_and_on_eof(self):
+        for text in ('{"cmd":"quit"}\n', ""):
+            stop = threading.Event()
+            dbi.watch_stdin(io.StringIO(text), stop)
+            self.assertTrue(stop.is_set())
+
+
+class WatcherTests(unittest.TestCase):
+    def test_classification(self):
+        self.assertEqual(dbi.classify_device(0x3000, lambda: None), "ready")
+        self.assertEqual(dbi.classify_device(0x3000, lambda: "Resource busy"), "busy")
+        self.assertEqual(dbi.classify_device(0x2000, lambda: None), "wrong_mode")
+
+    def test_emits_first_scan_and_only_changes(self):
+        stop = threading.Event()
+        rec = Recorder()
+        a = [{"id": "1-3", "state": "ready"}]
+        scans = iter([[], a, a, []])
+
+        def enumerate_devices():
+            try:
+                return next(scans)
+            except StopIteration:
+                stop.set()
+                return []
+
+        dbi.watch(enumerate_devices, rec, stop, interval_s=0)
+
+        self.assertEqual([e["items"] for e in rec.of("devices")], [[], a, []])
+
+
+class EmitTests(unittest.TestCase):
+    def test_emit_writes_one_json_line(self):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            dbi.emit("range", name="juego ñ.nsp", offset=0, size=5)
+
+        self.assertEqual(
+            json.loads(out.getvalue()), {"event": "range", "name": "juego ñ.nsp", "offset": 0, "size": 5}
+        )
+        self.assertTrue(out.getvalue().endswith("\n"))
+
+
+if __name__ == "__main__":
+    unittest.main()
