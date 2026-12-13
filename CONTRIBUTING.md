@@ -11,7 +11,7 @@ Thanks for helping! Pasarela is a community project that gives Mac users a simpl
 
 ## Workflow
 
-1. Fork the repository and create a branch from `main` (`feat/short-name` or `fix/short-name`).
+1. Fork the repository and create a branch from `develop` (`feat/short-name` or `fix/short-name`).
 2. Make focused changes, with tests for new behavior.
 3. Run the checks:
    ```sh
@@ -21,9 +21,14 @@ Thanks for helping! Pasarela is a community project that gives Mac users a simpl
    (cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test)
    ```
 4. Use [Conventional Commits](https://www.conventionalcommits.org): `feat: …`, `fix: …`, `docs: …`.
-5. Open a pull request against `main` and fill in the template.
+5. Open a pull request against `develop` and fill in the template.
 
-`main` is protected:
+### Branches
+
+- `develop` is the integration branch. All contributions go here.
+- `main` holds releases. The maintainer merges `develop` into `main` through a pull request.
+
+`main` and `develop` are protected:
 - Every change goes through a pull request.
 - CI must pass.
 - The maintainer (code owner) must approve the pull request.

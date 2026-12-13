@@ -116,7 +116,7 @@ The app is not signed or notarized. On another Mac, open it the first time with 
 Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) first. In short:
 
 - Open an issue before large changes.
-- Work on a branch and open a pull request against `main`. Direct pushes to `main` are blocked.
+- Branch from `develop` and open a pull request against `develop`. `main` only receives releases from `develop`. Direct pushes to both are blocked.
 - Keep tests green and add tests for new behavior.
 - Use [Conventional Commits](https://www.conventionalcommits.org).
 
