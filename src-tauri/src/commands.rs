@@ -205,7 +205,7 @@ pub async fn start_server(app: AppHandle) -> Result<u64, String> {
 
         let payload = json!({
             "cmd": "set_files",
-            "files": files.iter().map(|f| json!({ "name": f.name, "path": f.path })).collect::<Vec<_>>(),
+            "files": crate::files::adapter_list(&files),
         });
         if let Err(err) = adapter.send(&payload.to_string()) {
             let _ = adapter.stop(STOP_GRACE);

@@ -12,6 +12,10 @@ pub struct FileEntry {
     pub name: String,
     pub path: PathBuf,
     pub size: u64,
+    /// `(st_dev, st_ino)` when the file was added. The adapter serves only this exact file,
+    /// so swapping it (or a parent folder) for something else afterwards exposes nothing.
+    #[serde(skip)]
+    pub id: Option<(u64, u64)>,
 }
 
 #[derive(Debug, Default)]
@@ -81,7 +85,13 @@ impl FileList {
             .map(|entry| entry.name.as_str())
             .collect();
         let name = unique_name(&base, &taken);
-        self.entries.push(FileEntry { name, path, size });
+        let id = file_id(&path);
+        self.entries.push(FileEntry {
+            name,
+            path,
+            size,
+            id,
+        });
         Ok(())
     }
 }
@@ -90,6 +100,26 @@ impl FileList {
 /// so they must not contain line breaks or any other control character (e.g. ESC).
 pub fn is_valid_name(name: &str) -> bool {
     !name.is_empty() && !name.chars().any(char::is_control)
+}
+
+fn file_id(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    fs::metadata(path).ok().map(|meta| (meta.dev(), meta.ino()))
+}
+
+/// The `files` list of the adapter's `set_files` command.
+pub fn adapter_list(entries: &[FileEntry]) -> serde_json::Value {
+    entries
+        .iter()
+        .map(|entry| {
+            let mut item = serde_json::json!({ "name": entry.name, "path": entry.path });
+            if let Some((dev, ino)) = entry.id {
+                item["dev"] = dev.into();
+                item["ino"] = ino.into();
+            }
+            item
+        })
+        .collect()
 }
 
 /// Paths travel to the adapter as JSON strings, so they must be valid UTF-8.
@@ -387,6 +417,23 @@ mod tests {
         let path = Path::new(std::ffi::OsStr::from_bytes(b"/Volumes/usb/\xff.nsp"));
         assert!(utf8_path(path).is_err());
         assert!(utf8_path(Path::new("/Volumes/usb/ok.nsp")).is_ok());
+    }
+
+    #[test]
+    fn adapter_list_carries_the_identity_of_the_file_that_was_added() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = tempfile::tempdir().unwrap();
+        write(&dir.path().join("game.nsp"), 3);
+        let mut list = FileList::default();
+        list.add_paths([dir.path()]);
+
+        let meta = fs::metadata(dir.path().join("game.nsp")).unwrap();
+        let payload = adapter_list(list.entries());
+        let entry = &payload[0];
+        assert_eq!(entry["name"], "game.nsp");
+        assert_eq!(entry["dev"], meta.dev());
+        assert_eq!(entry["ino"], meta.ino());
+        assert!(entry["path"].as_str().unwrap().ends_with("game.nsp"));
     }
 
     #[test]

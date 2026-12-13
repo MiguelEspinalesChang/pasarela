@@ -188,6 +188,21 @@ def valid_name(name: str) -> bool:
     return bool(name) and not any(unicodedata.category(c) == "Cc" for c in name)
 
 
+class FileRef(str):
+    """A listed file's path plus the identity (st_dev, st_ino) it had when the user added it.
+
+    A plain path string has no identity and is served as is (used by tests and older callers).
+    """
+
+    dev: Optional[int]
+    ino: Optional[int]
+
+    def __new__(cls, path: str, dev: Optional[int] = None, ino: Optional[int] = None) -> "FileRef":
+        ref = super().__new__(cls, path)
+        ref.dev, ref.ino = dev, ino
+        return ref
+
+
 def parse_file_list(raw_files: Iterable[dict], emit_fn: Emit) -> Dict[str, str]:
     """Build the name -> path map, dropping invalid entries with an error event."""
     files: Dict[str, str] = {}
@@ -200,7 +215,11 @@ def parse_file_list(raw_files: Iterable[dict], emit_fn: Emit) -> Dict[str, str]:
         if name in files:
             emit_fn("error", message=f"Ignored duplicate file name: {name}")
             continue
-        files[name] = path
+        dev, ino = item.get("dev"), item.get("ino")
+        if isinstance(dev, int) and isinstance(ino, int):
+            files[name] = FileRef(path, dev, ino)
+        else:
+            files[name] = FileRef(path)
     return files
 
 
@@ -216,7 +235,7 @@ def add_span(spans: List[Tuple[int, int]], start: int, end: int) -> List[Tuple[i
     """Merge [start, end) into sorted, non-overlapping spans (a new list).
 
     Empty ranges are ignored. A range that would create fragment number MAX_SPANS + 1
-    is dropped, so that file simply never reports completion.
+    is dropped; completion is then reported only once later ranges cover the gaps.
     """
     if end <= start:
         return spans
@@ -380,11 +399,20 @@ class Session:
             fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
         except OSError as exc:
             raise ProtocolError(f"cannot open {name}: {exc.strerror}") from exc
-        handle = os.fdopen(fd, "rb")
+        try:
+            handle = os.fdopen(fd, "rb")
+        except BaseException:
+            os.close(fd)
+            raise
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode):
             handle.close()
             raise ProtocolError(f"cannot serve {name}: not a regular file")
+        # Same object the user picked? A swapped file or parent folder has another inode.
+        ino = getattr(path, "ino", None)
+        if ino is not None and (info.st_dev, info.st_ino) != (path.dev, ino):
+            handle.close()
+            raise ProtocolError(f"cannot serve {name}: the file changed since it was added")
         file_size = info.st_size
         if range_offset + range_size > file_size:
             handle.close()

@@ -201,6 +201,31 @@ class FileRangeTests(SessionTestCase):
         self.assertIn("not a regular file", self.rec.of("error")[0]["message"])
         self.assertEqual(len(self.transport.writes), 1)
 
+    def test_file_replaced_after_it_was_added_is_not_served(self):
+        # The list remembers which file the user picked; a later swap (even via a
+        # replaced parent folder) must not change what the console can read.
+        st = os.stat(self.path)
+        self.files = {"game.nsp": dbi.FileRef(self.path, st.st_dev, st.st_ino)}
+        private = os.path.join(self.tmp.name, "private.txt")
+        with open(private, "wb") as f:
+            f.write(b"secret" * 1000)
+        os.remove(self.path)
+        os.symlink(private, self.path)
+
+        result = self.run_session(self.range_request(range_payload("game.nsp", 0, 6)))
+
+        self.assertEqual(result, dbi.SESSION_RESET)
+        self.assertIn("changed since it was added", self.rec.of("error")[0]["message"])
+        self.assertEqual(len(self.transport.writes), 1)
+
+    def test_unchanged_file_with_identity_is_served(self):
+        st = os.stat(self.path)
+        self.files = {"game.nsp": dbi.FileRef(self.path, st.st_dev, st.st_ino)}
+        self.run_session(self.range_request(range_payload("game.nsp", 0, 4096)) + [ack()])
+
+        self.assertEqual(self.rec.of("error"), [])
+        self.assertEqual(b"".join(self.transport.writes[2:]), self.content)
+
     def test_non_utf8_name_resets_session(self):
         payload = struct.pack("<IQI", 1, 0, 2) + b"\xff\xfe"
         result = self.run_session(self.range_request(payload))
@@ -491,6 +516,17 @@ class SpanTests(unittest.TestCase):
         for offset in range(1000):
             session._track_served("game.nsp", offset, 0, 10_000)
         self.assertEqual(session.served.get("game.nsp", []), [])
+
+
+class FileIdentityListTests(unittest.TestCase):
+    def test_identity_is_kept_from_set_files(self):
+        files = dbi.parse_file_list([{"name": "a.nsp", "path": "/x/a.nsp", "dev": 7, "ino": 42}], lambda *a, **k: None)
+        self.assertEqual(files["a.nsp"], "/x/a.nsp")
+        self.assertEqual((files["a.nsp"].dev, files["a.nsp"].ino), (7, 42))
+
+    def test_entries_without_identity_still_work(self):
+        files = dbi.parse_file_list([{"name": "a.nsp", "path": "/x/a.nsp"}], lambda *a, **k: None)
+        self.assertIsNone(files["a.nsp"].ino)
 
 
 class NameTests(unittest.TestCase):
