@@ -152,7 +152,9 @@ pub async fn start_server(app: AppHandle) -> Result<u64, String> {
         let script = script_path(&app)?;
 
         // The watcher and the server must never compete for the device.
-        stop_watcher(&app);
+        if !stop_watcher(&app) {
+            return Err("The device monitor did not stop, so the USB device may still be in use. Try again.".into());
+        }
 
         let session = state.session.fetch_add(1, Ordering::SeqCst) + 1;
         let on_output = {
@@ -196,7 +198,7 @@ pub async fn start_server(app: AppHandle) -> Result<u64, String> {
             "files": files.iter().map(|f| json!({ "name": f.name, "path": f.path })).collect::<Vec<_>>(),
         });
         if let Err(err) = adapter.send(&payload.to_string()) {
-            adapter.stop(STOP_GRACE);
+            let _ = adapter.stop(STOP_GRACE);
             return Err(format!("Could not send the file list: {err}"));
         }
         Ok(session)
@@ -209,7 +211,7 @@ pub async fn stop_server(app: AppHandle) -> Result<(), String> {
     blocking(move || {
         let server = app.state::<AppState>().server.lock().unwrap().take();
         if let Some((_, adapter)) = server {
-            adapter.stop(STOP_GRACE);
+            let _ = adapter.stop(STOP_GRACE);
         }
         Ok(())
     })

@@ -124,10 +124,12 @@ pub(crate) fn start_watcher(app: &AppHandle) {
 }
 
 /// Stops the watcher and waits for it, so the server can own the USB device.
-pub(crate) fn stop_watcher(app: &AppHandle) {
+/// Stops the watcher. Returns false if its process is still alive (it may hold the device).
+pub(crate) fn stop_watcher(app: &AppHandle) -> bool {
     let watcher = app.state::<AppState>().watcher.lock().unwrap().take();
-    if let Some((_, watcher)) = watcher {
-        watcher.stop(STOP_GRACE);
+    match watcher {
+        Some((_, watcher)) => watcher.stop(STOP_GRACE),
+        None => true,
     }
 }
 
