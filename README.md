@@ -42,7 +42,7 @@ DBI's official USB backend (`dbibackend`) is a Python script with a Tk window. O
 ```sh
 brew install libusb
 python3 -m venv ~/Library/Application\ Support/Pasarela/venv
-~/Library/Application\ Support/Pasarela/venv/bin/pip install pyusb
+~/Library/Application\ Support/Pasarela/venv/bin/pip install pyusb==1.3.1
 ```
 
 Pasarela looks for Python in that virtual environment first, then in the Homebrew and system locations. The app stays small: it does not bundle or download any of these. When it opens, it checks the Mac. If everything is there, it starts normally. If something is missing, it lists exactly what (Homebrew, Python 3, libusb or pyusb) and shows only the commands this Mac needs, in order, ready to copy.

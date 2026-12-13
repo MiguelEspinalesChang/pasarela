@@ -23,7 +23,7 @@ if [ -z "$PASARELA_PYTHON" ]; then
   if [ ! -x .venv/bin/python ]; then
     echo "Creating .venv with pyusb..."
     python3 -m venv .venv
-    .venv/bin/pip install --quiet pyusb
+    .venv/bin/pip install --quiet "pyusb==1.3.1"
   fi
   PASARELA_PYTHON="$PWD/.venv/bin/python"
   export PASARELA_PYTHON
