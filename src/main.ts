@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { selectCompanion } from "./mascot";
+import { serverButton } from "./controls";
 import type { DbiEventEnvelope, Device, EnvStatus, FileEntry, ServerStatus } from "./types";
 
 // ---------------------------------------------------------------------------
@@ -232,10 +233,10 @@ function renderFiles() {
 function renderFooter() {
   const button = $<HTMLButtonElement>("toggle-server");
   const running = isRunning();
-  button.textContent = running ? "Stop" : state.status === "error" ? "Retry" : "Start";
-  button.className = running ? "btn-danger" : "btn-primary";
-  // Stop is always available while running; Start needs files and a valid environment.
-  button.disabled = !running && (state.files.length === 0 || !state.env?.ok);
+  const control = serverButton({ status: state.status, hasFiles: state.files.length > 0, envOk: !!state.env?.ok });
+  button.textContent = control.label;
+  button.className = control.variant === "danger" ? "btn-danger" : "btn-primary";
+  button.disabled = control.disabled;
 
   let notice = state.notice;
   let tone = "text-danger";
@@ -303,6 +304,7 @@ async function pickPaths() {
 }
 
 async function toggleServer() {
+  if (state.status === "starting") return;
   if (isRunning()) {
     await call("stop_server");
     return;

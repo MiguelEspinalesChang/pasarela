@@ -8,6 +8,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 from contextlib import redirect_stdout
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -245,6 +246,22 @@ class FileRangeTests(SessionTestCase):
         result = self.run_session(self.range_request(payload) + [dbi.TransportError("No such device")])
 
         self.assertEqual(result, dbi.SESSION_DISCONNECTED)
+
+
+    def test_storage_error_mid_range_resets_session_with_context(self):
+        class FailingFile(io.BytesIO):
+            def read(self, size=-1):
+                raise OSError(5, "Input/output error")
+
+        payload = range_payload("game.nsp", offset=100, size=1000)
+        with mock.patch.object(dbi, "open", create=True, return_value=FailingFile()):
+            result = self.run_session(self.range_request(payload) + [ack(dbi.CMD_ID_FILE_RANGE)])
+
+        self.assertEqual(result, dbi.SESSION_RESET)
+        self.assertEqual(
+            self.rec.of("error"),
+            [{"event": "error", "message": "cannot read game.nsp at offset 100: Input/output error"}],
+        )
 
 
 class SessionLoopTests(SessionTestCase):

@@ -152,20 +152,25 @@ impl Adapter {
     }
 
     /// Asks the adapter to quit (command + EOF), then kills it after `grace`.
-    pub fn stop(&self, grace: Duration) {
+    /// Returns true once the process has exited; false if it is still alive after the kill.
+    pub fn stop(&self, grace: Duration) -> bool {
         self.stopping.store(true, Ordering::SeqCst);
         let _ = self.send(r#"{"cmd":"quit"}"#);
         self.stdin.lock().unwrap().take();
         let deadline = Instant::now() + grace;
+        let mut killed = false;
         loop {
-            if !matches!(self.child.lock().unwrap().try_wait(), Ok(None)) {
-                return;
+            if self.has_exited() {
+                return true;
             }
-            if Instant::now() >= deadline {
+            let now = Instant::now();
+            if !killed && now >= deadline {
                 let _ = self.child.lock().unwrap().kill();
-                return;
+                killed = true;
+            } else if killed && now >= deadline + KILL_WAIT {
+                return false;
             }
-            thread::sleep(Duration::from_millis(50));
+            thread::sleep(Duration::from_millis(20));
         }
     }
 
@@ -180,6 +185,9 @@ impl Adapter {
         let _ = self.child.lock().unwrap().kill();
     }
 }
+
+/// How long `stop` waits for the process to die after the kill signal.
+const KILL_WAIT: Duration = Duration::from_secs(2);
 
 /// Polls for exit without holding the lock, so `stop`/`kill` can still reach the child.
 fn reap(child: &Mutex<Child>) -> Option<i32> {
@@ -327,7 +335,9 @@ mod tests {
         let (adapter, _out, exit, _dir) =
             spawn_script("import time\nwhile True:\n    time.sleep(1)\n");
 
-        adapter.stop(Duration::from_millis(200));
+        assert!(adapter.stop(Duration::from_millis(200)));
+        // The handoff to the server relies on the process being gone when stop returns.
+        assert!(adapter.has_exited());
 
         let (code, expected) = exit.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!(code, None); // killed by signal

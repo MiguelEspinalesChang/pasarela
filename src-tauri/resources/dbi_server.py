@@ -344,7 +344,10 @@ class Session:
             raise ProtocolError(f"cannot open {name}: {exc.strerror}") from exc
 
         with handle:
-            handle.seek(range_offset)
+            try:
+                handle.seek(range_offset)
+            except OSError as exc:
+                raise ProtocolError(f"cannot read {name} at offset {range_offset}: {exc.strerror}") from exc
             self._send_header(CMD_TYPE_RESPONSE, CMD_ID_FILE_RANGE, range_size)
             self._expect_ack()
             self.emit("range", name=name, offset=range_offset, size=range_size)
@@ -353,7 +356,13 @@ class Session:
             while sent < range_size:
                 if self.stop.is_set():
                     return False
-                chunk = handle.read(min(CHUNK_SIZE, range_size - sent))
+                try:
+                    chunk = handle.read(min(CHUNK_SIZE, range_size - sent))
+                except OSError as exc:
+                    # e.g. an external drive unplugged mid-transfer: reset the session, keep serving.
+                    raise ProtocolError(
+                        f"cannot read {name} at offset {range_offset + sent}: {exc.strerror}"
+                    ) from exc
                 if not chunk:
                     raise ProtocolError(f"short read on {name} at {range_offset + sent}")
                 self._write_all(chunk)
