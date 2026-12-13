@@ -125,6 +125,18 @@ class ListTests(SessionTestCase):
         self.assertEqual(result, dbi.SESSION_RESET)
         self.assertIn("invalid ACK", self.rec.of("error")[0]["message"])
 
+    def test_ack_with_unexpected_type_is_accepted_with_a_warning(self):
+        # dbibackend never checks the ACK type, so a real console may send another one.
+        result = self.run_session(
+            [request(dbi.CMD_ID_LIST), header(dbi.CMD_TYPE_RESPONSE, dbi.CMD_ID_LIST, 0)]
+        )
+
+        self.assertEqual(result, dbi.SESSION_STOPPED)
+        self.assertEqual(self.transport.writes[-1], b"game.nsp\nother.xci\n")
+        self.assertEqual(self.rec.of("error"), [])
+        self.assertIn("unexpected ACK type RESPONSE", self.rec.of("log")[0]["message"])
+        self.assertEqual(self.rec.of("list"), [{"event": "list", "count": 2}])
+
 
 class FileRangeTests(SessionTestCase):
     def range_request(self, payload):
@@ -261,6 +273,53 @@ class SessionLoopTests(SessionTestCase):
         result = self.run_session([])
 
         self.assertEqual(result, dbi.SESSION_STOPPED)
+
+
+class DebugTests(SessionTestCase):
+    def run_debug(self, inbound):
+        self.transport = FakeTransport(inbound, self.stop)
+        return dbi.Session(self.transport, self.files, self.rec, self.stop, debug=True).run()
+
+    def logs(self):
+        return [e["message"] for e in self.rec.of("log")]
+
+    def test_debug_logs_every_header_in_and_out(self):
+        self.run_debug([request(dbi.CMD_ID_LIST), ack(dbi.CMD_ID_LIST)])
+
+        self.assertEqual(
+            self.logs(),
+            [
+                "rx REQUEST LIST size=0",
+                "tx RESPONSE LIST size=19",
+                "rx ACK LIST size=0",
+            ],
+        )
+
+    def test_debug_logs_file_range_payload(self):
+        payload = range_payload("game.nsp", offset=100, size=1000)
+        self.run_debug(
+            [request(dbi.CMD_ID_FILE_RANGE, len(payload)), payload, ack(dbi.CMD_ID_FILE_RANGE)]
+        )
+
+        self.assertIn("range name='game.nsp' offset=100 size=1000 name_len=8", self.logs())
+
+    def test_debug_logs_ignored_headers(self):
+        self.run_debug([header(0, dbi.CMD_ID_LIST, 0, b"NOPE"), b"short"])
+
+        self.assertEqual(
+            self.logs(),
+            ["ignored header: magic=b'NOPE' type=0 cmd=3 size=0", "ignored 5 bytes (not a header)"],
+        )
+
+    def test_no_debug_output_by_default(self):
+        self.run_session([request(dbi.CMD_ID_LIST), ack(dbi.CMD_ID_LIST), b"short"])
+
+        self.assertEqual(self.rec.names(), ["list"])
+
+    def test_debug_flag_from_environment(self):
+        for value, expected in (("1", True), ("true", True), ("yes", True), ("0", False), ("", False)):
+            self.assertEqual(dbi.debug_enabled({"PASARELA_DEBUG": value}), expected, value)
+        self.assertFalse(dbi.debug_enabled({}))
 
 
 class ServeTests(unittest.TestCase):

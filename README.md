@@ -69,6 +69,14 @@ npm start
 
 `npm start` runs `scripts/dev.sh`. On the first run it installs the npm packages and creates a project-local `.venv` with `pyusb`. Then it opens the app in development mode. To use another Python, set `PASARELA_PYTHON=/path/to/python`.
 
+### Troubleshooting with a console
+
+```sh
+npm run start:debug    # same as npm start, with PASARELA_DEBUG=1
+```
+
+Debug mode writes every USB protocol header the adapter sends or receives to the app's **Log** panel, for example `rx REQUEST LIST size=0` or `tx RESPONSE LIST size=19`. It also logs each requested file range and any data it ignores. Include these lines when you report a problem.
+
 ### Tests
 
 ```sh

@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "sh scripts/dev.sh",
+    "start:debug": "PASARELA_DEBUG=1 sh scripts/dev.sh",
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",

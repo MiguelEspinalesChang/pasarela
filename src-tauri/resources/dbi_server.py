@@ -38,6 +38,9 @@ CMD_TYPE_REQUEST = 0
 CMD_TYPE_RESPONSE = 1
 CMD_TYPE_ACK = 2
 
+CMD_NAMES = {CMD_ID_EXIT: "EXIT", CMD_ID_LIST_OLD: "LIST_OLD", CMD_ID_FILE_RANGE: "FILE_RANGE", CMD_ID_LIST: "LIST"}
+TYPE_NAMES = {CMD_TYPE_REQUEST: "REQUEST", CMD_TYPE_RESPONSE: "RESPONSE", CMD_TYPE_ACK: "ACK"}
+
 CHUNK_SIZE = 0x100000  # 1 MiB, same as dbibackend
 MAX_RANGE_PAYLOAD = 4096
 
@@ -169,6 +172,15 @@ def load_backend():
 # --- File list ------------------------------------------------------------------
 
 
+def debug_enabled(environ=os.environ) -> bool:
+    """`PASARELA_DEBUG=1` logs every protocol header (for hardware troubleshooting)."""
+    return environ.get("PASARELA_DEBUG", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def describe(cmd_type: int, cmd_id: int, size: int) -> str:
+    return f"{TYPE_NAMES.get(cmd_type, cmd_type)} {CMD_NAMES.get(cmd_id, cmd_id)} size={size}"
+
+
 def valid_name(name: str) -> bool:
     return bool(name) and "\n" not in name and "\r" not in name
 
@@ -206,11 +218,17 @@ class Session:
         files: Dict[str, str],
         emit_fn: Emit,
         stop: threading.Event,
+        debug: bool = False,
     ) -> None:
         self.t = transport
         self.files = files
         self.emit = emit_fn
         self.stop = stop
+        self.debug = debug
+
+    def _debug(self, message: str) -> None:
+        if self.debug:
+            self.emit("log", message=message)
 
     # -- low level helpers --
 
@@ -229,12 +247,17 @@ class Session:
             raise TransportError(f"short write: {written} of {len(data)} bytes")
 
     def _send_header(self, cmd_type: int, cmd_id: int, size: int) -> None:
+        self._debug(f"tx {describe(cmd_type, cmd_id, size)}")
         self._write_all(HEADER.pack(MAGIC, cmd_type, cmd_id, size))
 
     def _expect_ack(self) -> None:
-        magic, cmd_type, _cmd_id, _size = HEADER.unpack(self._read_exact(HEADER.size))
-        if magic != MAGIC or cmd_type != CMD_TYPE_ACK:
+        magic, cmd_type, cmd_id, size = HEADER.unpack(self._read_exact(HEADER.size))
+        self._debug(f"rx {describe(cmd_type, cmd_id, size)}")
+        if magic != MAGIC:
             raise ProtocolError("invalid ACK from console")
+        # dbibackend never checks the ACK type: accept it, but leave a trace.
+        if cmd_type != CMD_TYPE_ACK:
+            self.emit("log", message=f"unexpected ACK type {TYPE_NAMES.get(cmd_type, cmd_type)} (continuing)")
 
     # -- main loop --
 
@@ -249,10 +272,13 @@ class Session:
                 return SESSION_DISCONNECTED
 
             if len(raw) != HEADER.size:
+                self._debug(f"ignored {len(raw)} bytes (not a header)")
                 continue
             magic, cmd_type, cmd_id, data_size = HEADER.unpack(raw)
             if magic != MAGIC or cmd_type != CMD_TYPE_REQUEST:
+                self._debug(f"ignored header: magic={magic!r} type={cmd_type} cmd={cmd_id} size={data_size}")
                 continue
+            self._debug(f"rx {describe(cmd_type, cmd_id, data_size)}")
 
             try:
                 if cmd_id == CMD_ID_EXIT:
@@ -298,6 +324,7 @@ class Session:
             name = name_bytes.rstrip(b"\x00").decode("utf-8")
         except UnicodeDecodeError as exc:
             raise ProtocolError("requested file name is not valid UTF-8") from exc
+        self._debug(f"range name={name!r} offset={range_offset} size={range_size} name_len={name_len}")
 
         # Validate everything before RESPONSE: after it we owe the console the bytes.
         path = self.files.get(name)
@@ -346,6 +373,7 @@ def serve(
     stop: threading.Event,
     find_device: Callable[[], object],
     open_transport: Callable[[object], Transport],
+    debug: bool = False,
 ) -> None:
     """Wait for the console, run sessions, and reconnect until stopped."""
     waiting_reported = False
@@ -366,7 +394,7 @@ def serve(
         transport = open_transport(device)
         emit_fn("connected")
         try:
-            result = Session(transport, files, emit_fn, stop).run()
+            result = Session(transport, files, emit_fn, stop, debug=debug).run()
         finally:
             transport.close()
 
@@ -534,6 +562,9 @@ def main_serve() -> int:
     if files is None:
         return 0
     emit("ready", count=len(files))
+    debug = debug_enabled()
+    if debug:
+        emit("log", message="Debug logging enabled (PASARELA_DEBUG)")
 
     import usb.core
 
@@ -545,6 +576,7 @@ def main_serve() -> int:
         stop,
         find_device=lambda: usb.core.find(idVendor=DBI_VID, idProduct=DBI_PID, backend=backend),
         open_transport=PyUsbTransport,
+        debug=debug,
     )
     return 0
 

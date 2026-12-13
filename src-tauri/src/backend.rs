@@ -233,6 +233,16 @@ mod tests {
     }
 
     #[test]
+    fn adapter_log_events_reach_the_ui_as_log() {
+        assert_eq!(
+            parse_line(r#"{"event":"log","message":"rx REQUEST LIST size=0"}"#),
+            DbiEvent::Log {
+                message: "rx REQUEST LIST size=0".into()
+            }
+        );
+    }
+
+    #[test]
     fn unknown_lines_become_log_events() {
         assert_eq!(
             parse_line("hello"),
