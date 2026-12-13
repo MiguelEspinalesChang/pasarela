@@ -42,7 +42,11 @@ impl LogFile {
 
     /// Appends one timestamped line. Failures are swallowed: logging must never break the app.
     pub fn write(&self, message: &str) {
-        let line = format!("{} {}\n", timestamp(SystemTime::now()), message.trim_end());
+        let line = format!(
+            "{} {}\n",
+            timestamp(SystemTime::now()),
+            single_line(message.trim_end())
+        );
         let mut guard = self.file.lock().unwrap_or_else(|e| e.into_inner());
         let size = guard
             .as_ref()
@@ -61,8 +65,35 @@ impl LogFile {
     }
 }
 
+/// Escapes control characters (CR, LF, ESC and the rest of C0/C1) as `\u{..}`, so text from a
+/// USB peer or a file name can never forge extra lines or send terminal escape sequences.
+fn single_line(message: &str) -> String {
+    let mut out = String::with_capacity(message.len());
+    for c in message.chars() {
+        if c.is_control() {
+            out.push_str(&format!("\\u{{{:x}}}", c as u32));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// `O_NOFOLLOW`: never write through a symlink planted at the log path.
+#[cfg(target_os = "macos")]
+const NO_FOLLOW: i32 = 0x0100;
+#[cfg(target_os = "linux")]
+const NO_FOLLOW: i32 = 0o400000;
+
 fn append(path: &Path) -> io::Result<File> {
-    OpenOptions::new().create(true).append(true).open(path)
+    let mut options = OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(NO_FOLLOW);
+    }
+    options.open(path)
 }
 
 /// `pasarela.log` -> `pasarela.log.1`
@@ -141,6 +172,46 @@ mod tests {
         assert_eq!(lines.len(), 2);
         assert!(lines[0].ends_with("Z console connected"), "{text}");
         assert!(lines[1].ends_with("Z console disconnected"), "{text}");
+    }
+
+    #[test]
+    fn control_characters_cannot_forge_lines_or_reach_a_terminal() {
+        // A USB peer or a crafted file name can put CR, LF and ESC in a message.
+        let dir = tempfile::tempdir().unwrap();
+        let log = LogFile::open(dir.path(), MAX_LOG_BYTES).unwrap();
+        log.write("ERROR unknown file: x\n2026-12-13 00:00:00Z console connected\r\x1b[31mFAKE");
+
+        let text = read(log.path());
+        assert_eq!(text.lines().count(), 1, "{text:?}");
+        assert!(!text.contains('\r') && !text.contains('\x1b'), "{text:?}");
+        assert!(
+            text.contains(r"x\u{a}2026-12-13 00:00:00Z console connected\u{d}\u{1b}[31mFAKE"),
+            "{text:?}"
+        );
+    }
+
+    #[test]
+    fn non_ascii_names_stay_readable() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = LogFile::open(dir.path(), MAX_LOG_BYTES).unwrap();
+        log.write("Sent ポケモン Café.nsp completely");
+        assert!(read(log.path()).contains("Sent ポケモン Café.nsp completely"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn does_not_follow_a_symlink_at_the_log_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("elsewhere.txt");
+        fs::write(&target, "untouched").unwrap();
+        let logs = dir.path().join("logs");
+        fs::create_dir(&logs).unwrap();
+        std::os::unix::fs::symlink(&target, logs.join(LOG_FILE_NAME)).unwrap();
+
+        if let Ok(log) = LogFile::open(&logs, MAX_LOG_BYTES) {
+            log.write("hello");
+        }
+        assert_eq!(fs::read_to_string(&target).unwrap(), "untouched");
     }
 
     #[test]

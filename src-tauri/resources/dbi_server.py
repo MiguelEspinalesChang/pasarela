@@ -18,9 +18,11 @@ import errno
 import json
 import os
 import platform
+import stat
 import struct
 import sys
 import threading
+import unicodedata
 from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 # --- Protocol constants -------------------------------------------------------
@@ -182,7 +184,8 @@ def describe(cmd_type: int, cmd_id: int, size: int) -> str:
 
 
 def valid_name(name: str) -> bool:
-    return bool(name) and "\n" not in name and "\r" not in name
+    """Names are newline-separated on the wire and shown to people: no control characters."""
+    return bool(name) and not any(unicodedata.category(c) == "Cc" for c in name)
 
 
 def parse_file_list(raw_files: Iterable[dict], emit_fn: Emit) -> Dict[str, str]:
@@ -204,15 +207,33 @@ def parse_file_list(raw_files: Iterable[dict], emit_fn: Emit) -> Dict[str, str]:
 # --- Coverage ---------------------------------------------------------------------
 
 
+# A real transfer reads ranges in order and stays at one span; a peer sending scattered
+# tiny ranges must not be able to grow this list (and the work per request) without limit.
+MAX_SPANS = 1024
+
+
 def add_span(spans: List[Tuple[int, int]], start: int, end: int) -> List[Tuple[int, int]]:
-    """Merge [start, end) into sorted, non-overlapping spans."""
-    merged: List[Tuple[int, int]] = []
-    for s_start, s_end in sorted(spans + [(start, end)]):
-        if merged and s_start <= merged[-1][1]:
-            merged[-1] = (merged[-1][0], max(merged[-1][1], s_end))
-        else:
-            merged.append((s_start, s_end))
-    return merged
+    """Merge [start, end) into sorted, non-overlapping spans (a new list).
+
+    Empty ranges are ignored. A range that would create fragment number MAX_SPANS + 1
+    is dropped, so that file simply never reports completion.
+    """
+    if end <= start:
+        return spans
+    # Spans touching or overlapping [start, end) are those from lo to hi - 1 (linear: the
+    # list is capped, and this runs on Python 3.9, whose bisect has no key=).
+    lo = 0
+    while lo < len(spans) and spans[lo][1] < start:
+        lo += 1
+    hi = lo
+    while hi < len(spans) and spans[hi][0] <= end:
+        hi += 1
+    if lo == hi and len(spans) >= MAX_SPANS:
+        return spans
+    if lo < hi:
+        start = min(start, spans[lo][0])
+        end = max(end, spans[hi - 1][1])
+    return spans[:lo] + [(start, end)] + spans[hi:]
 
 
 def covers(spans: List[Tuple[int, int]], size: int) -> bool:
@@ -353,18 +374,23 @@ class Session:
         path = self.files.get(name)
         if path is None:
             raise ProtocolError(f"requested unknown file: {name}")
+        # Open first and check that same file: the size bound and the bytes then come from one
+        # inode, and O_NONBLOCK keeps a FIFO put in place of a listed file from hanging open().
         try:
-            file_size = os.stat(path).st_size
+            fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
         except OSError as exc:
-            raise ProtocolError(f"cannot read {name}: {exc.strerror}") from exc
+            raise ProtocolError(f"cannot open {name}: {exc.strerror}") from exc
+        handle = os.fdopen(fd, "rb")
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            handle.close()
+            raise ProtocolError(f"cannot serve {name}: not a regular file")
+        file_size = info.st_size
         if range_offset + range_size > file_size:
+            handle.close()
             raise ProtocolError(
                 f"requested range outside {name}: offset {range_offset} + size {range_size} > {file_size}"
             )
-        try:
-            handle = open(path, "rb")
-        except OSError as exc:
-            raise ProtocolError(f"cannot open {name}: {exc.strerror}") from exc
 
         with handle:
             try:

@@ -12,15 +12,30 @@ export function transferEnded(lastActivity: number, now: number, inFlight = fals
 /** Half-open byte interval [start, end). */
 export type Span = [number, number];
 
-/** Merges [start, end) into sorted, non-overlapping spans (a new array). */
+/**
+ * A real transfer reads ranges in order and stays at one span; a peer sending scattered
+ * tiny ranges must not be able to grow this list (and the work per event) without limit.
+ * Matches MAX_SPANS in the adapter.
+ */
+export const MAX_SPANS = 1024;
+
+/**
+ * Merges [start, end) into sorted, non-overlapping spans (a new array). Empty ranges are
+ * ignored; a range that would create fragment number MAX_SPANS + 1 is dropped.
+ */
 export function addSpan(spans: Span[], start: number, end: number): Span[] {
-  const merged: Span[] = [];
-  for (const [s, e] of [...spans, [start, end] as Span].sort((a, b) => a[0] - b[0])) {
-    const last = merged[merged.length - 1];
-    if (last && s <= last[1]) last[1] = Math.max(last[1], e);
-    else merged.push([s, e]);
+  if (end <= start) return spans;
+  // Spans touching or overlapping [start, end) are those from lo to hi - 1.
+  let lo = 0;
+  while (lo < spans.length && spans[lo][1] < start) lo++;
+  let hi = lo;
+  while (hi < spans.length && spans[hi][0] <= end) hi++;
+  if (lo === hi && spans.length >= MAX_SPANS) return spans;
+  if (lo < hi) {
+    start = Math.min(start, spans[lo][0]);
+    end = Math.max(end, spans[hi - 1][1]);
   }
-  return merged;
+  return [...spans.slice(0, lo), [start, end], ...spans.slice(hi)];
 }
 
 /** Unique bytes covered by merged spans: repeated reads never count twice. */

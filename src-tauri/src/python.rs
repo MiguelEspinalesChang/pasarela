@@ -17,7 +17,7 @@ const LIBUSB_INSTALL_FRESH_BREW: &str = if cfg!(target_arch = "aarch64") {
     LIBUSB_INSTALL
 };
 const PYUSB_INSTALL: &str = "python3 -m venv ~/Library/Application\\ Support/Pasarela/venv\n\
-~/Library/Application\\ Support/Pasarela/venv/bin/pip install pyusb";
+~/Library/Application\\ Support/Pasarela/venv/bin/pip install pyusb==1.3.1";
 
 const BREW_PATHS: [&str; 2] = ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"];
 const LIBUSB_PATHS: [&str; 2] = [
@@ -206,9 +206,17 @@ pub fn detect(script: &Path) -> Result<PythonEnv, Diagnosis> {
     })
 }
 
+/// `python -E script`: `-E` ignores PYTHONPATH, PYTHONSTARTUP and the other `PYTHON*`
+/// variables, so the user's shell environment cannot change what the bundled adapter runs.
+/// (`-I` would also hide user site-packages, where `pip install --user pyusb` puts pyusb.)
+pub fn adapter_command(python: &Path, script: &Path) -> Command {
+    let mut command = Command::new(python);
+    command.arg("-E").arg(script);
+    command
+}
+
 fn run_check(python: &Path, script: &Path) -> Result<String, CheckFailure> {
-    let output = Command::new(python)
-        .arg(script)
+    let output = adapter_command(python, script)
         .arg("--check")
         .output()
         .map_err(|err| CheckFailure {

@@ -190,6 +190,17 @@ class FileRangeTests(SessionTestCase):
         self.assertIn("outside game.nsp", self.rec.of("error")[0]["message"])
         self.assertEqual(len(self.transport.writes), 1)
 
+    def test_non_regular_file_is_rejected_without_blocking(self):
+        # A FIFO swapped into the list must not hang the session in open().
+        fifo = os.path.join(self.tmp.name, "pipe.nsp")
+        os.mkfifo(fifo)
+        self.files = {"pipe.nsp": fifo}
+        result = self.run_session(self.range_request(range_payload("pipe.nsp", 0, 1)))
+
+        self.assertEqual(result, dbi.SESSION_RESET)
+        self.assertIn("not a regular file", self.rec.of("error")[0]["message"])
+        self.assertEqual(len(self.transport.writes), 1)
+
     def test_non_utf8_name_resets_session(self):
         payload = struct.pack("<IQI", 1, 0, 2) + b"\xff\xfe"
         result = self.run_session(self.range_request(payload))
@@ -222,14 +233,15 @@ class FileRangeTests(SessionTestCase):
         self.transport = FakeTransport(inbound, self.stop)
         session = dbi.Session(self.transport, self.files, self.rec, self.stop)
         os.truncate(self.path, 0)
-        # The size check passes on a stat taken before truncation only if we patch stat;
-        # simulate the file shrinking between validation and reading instead.
-        real_stat = os.stat
-        os.stat = lambda p: type("S", (), {"st_size": 4096})()
-        try:
+        # Simulate the file shrinking between the size check and the read.
+        real_fstat = os.fstat
+
+        def stale_fstat(fd):
+            st = real_fstat(fd)
+            return type("S", (), {"st_mode": st.st_mode, "st_size": 4096})()
+
+        with mock.patch.object(dbi.os, "fstat", stale_fstat):
             result = session.run()
-        finally:
-            os.stat = real_stat
 
         self.assertEqual(result, dbi.SESSION_RESET)
         self.assertIn("short read", self.rec.of("error")[0]["message"])
@@ -282,7 +294,7 @@ class FileRangeTests(SessionTestCase):
                 raise OSError(5, "Input/output error")
 
         payload = range_payload("game.nsp", offset=100, size=1000)
-        with mock.patch.object(dbi, "open", create=True, return_value=FailingFile()):
+        with mock.patch.object(dbi.os, "fdopen", return_value=FailingFile()):
             result = self.run_session(self.range_request(payload) + [ack(dbi.CMD_ID_FILE_RANGE)])
 
         self.assertEqual(result, dbi.SESSION_RESET)
@@ -455,6 +467,37 @@ class WatcherTests(unittest.TestCase):
         dbi.watch(enumerate_devices, rec, stop, interval_s=0)
 
         self.assertEqual([e["items"] for e in rec.of("devices")], [[], a, []])
+
+
+class SpanTests(unittest.TestCase):
+    def test_empty_ranges_add_nothing(self):
+        self.assertEqual(dbi.add_span([(0, 10)], 50, 50), [(0, 10)])
+
+    def test_merges_neighbours(self):
+        spans = dbi.add_span([(0, 10), (20, 30)], 10, 20)
+        self.assertEqual(spans, [(0, 30)])
+
+    def test_fragment_count_is_capped(self):
+        # A hostile peer asking for 1-byte ranges at distinct offsets cannot grow state forever.
+        spans = []
+        for i in range(dbi.MAX_SPANS + 500):
+            spans = dbi.add_span(spans, i * 2, i * 2 + 1)
+        self.assertEqual(len(spans), dbi.MAX_SPANS)
+
+    def test_zero_size_requests_do_not_grow_session_state(self):
+        files = {"game.nsp": __file__}
+        rec = Recorder()
+        session = dbi.Session(FakeTransport([], threading.Event()), files, rec, threading.Event())
+        for offset in range(1000):
+            session._track_served("game.nsp", offset, 0, 10_000)
+        self.assertEqual(session.served.get("game.nsp", []), [])
+
+
+class NameTests(unittest.TestCase):
+    def test_control_characters_are_invalid(self):
+        self.assertFalse(dbi.valid_name("bad\x1b[31m.nsp"))
+        self.assertFalse(dbi.valid_name("tab\there.nsp"))
+        self.assertTrue(dbi.valid_name("ポケモン Café.nsp"))
 
 
 class RequirementReportTests(unittest.TestCase):

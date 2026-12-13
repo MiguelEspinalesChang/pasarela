@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { TRANSFER_IDLE_MS, addSpan, coveredBytes, fileProgress, transferEnded } from "../../src/transfer.ts";
+import { MAX_SPANS, TRANSFER_IDLE_MS, addSpan, coveredBytes, fileProgress, transferEnded, type Span } from "../../src/transfer.ts";
 
 test("a transfer stays active between back-to-back ranges", () => {
   assert.equal(transferEnded(1_000, 1_000 + TRANSFER_IDLE_MS - 1), false);
@@ -36,4 +36,18 @@ test("file progress is clamped to 0-100 and safe for empty files", () => {
   assert.equal(fileProgress(4096, 1024), 100);
   assert.equal(fileProgress(-1, 1024), 0);
   assert.equal(fileProgress(0, 0), 0);
+});
+
+test("addSpan ignores empty ranges", () => {
+  assert.deepEqual(addSpan([[0, 10]], 50, 50), [[0, 10]]);
+});
+
+test("addSpan caps fragments so a hostile peer cannot grow state forever", () => {
+  let spans: Span[] = [];
+  for (let i = 0; i < MAX_SPANS + 500; i++) spans = addSpan(spans, i * 2, i * 2 + 1);
+  assert.equal(spans.length, MAX_SPANS);
+});
+
+test("addSpan merges ranges that bridge neighbours", () => {
+  assert.deepEqual(addSpan([[0, 10], [20, 30]], 10, 20), [[0, 30]]);
 });
