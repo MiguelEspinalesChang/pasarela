@@ -59,20 +59,20 @@ The file list is locked while the server runs. To change it, stop the server, ed
 
 ## Development
 
-You need [Node.js](https://nodejs.org) 22 or later, [Rust](https://rustup.rs) (stable), and the requirements above.
+You need [Node.js](https://nodejs.org) 22 or later with [pnpm](https://pnpm.io) (`corepack enable pnpm`), [Rust](https://rustup.rs) (stable), and the requirements above.
 
 ```sh
 git clone https://github.com/MiguelEspinalesChang/pasarela.git
 cd pasarela
-npm start
+pnpm start
 ```
 
-`npm start` runs `scripts/dev.sh`. On the first run it installs the npm packages and creates a project-local `.venv` with `pyusb`. Then it opens the app in development mode. To use another Python, set `PASARELA_PYTHON=/path/to/python`.
+`pnpm start` runs `scripts/dev.sh`. On the first run it installs the packages with pnpm and creates a project-local `.venv` with `pyusb`. Then it opens the app in development mode. To use another Python, set `PASARELA_PYTHON=/path/to/python`.
 
 ### Troubleshooting with a console
 
 ```sh
-npm run start:debug    # same as npm start, with PASARELA_DEBUG=1
+pnpm start:debug    # same as pnpm start, with PASARELA_DEBUG=1
 ```
 
 Debug mode writes every USB protocol header the adapter sends or receives to the app's **Log** panel, for example `rx REQUEST LIST size=0` or `tx RESPONSE LIST size=19`. It also logs each requested file range and any data it ignores. Include these lines when you report a problem.
@@ -90,16 +90,16 @@ It records connections, errors, completed files and adapter messages, never per-
 ### Tests
 
 ```sh
-npm run test:py                           # Python adapter (fake USB device, no hardware)
-npm run test:ui                           # mascot/state logic (node:test)
-(cd src-tauri && cargo test)              # Rust core
-npm run build                             # type-check and build the frontend
+pnpm test:py                    # Python adapter (fake USB device, no hardware)
+pnpm test:ui                    # mascot/state logic (node:test)
+(cd src-tauri && cargo test)    # Rust core
+pnpm build                      # type-check and build the frontend
 ```
 
 ### Build the app
 
 ```sh
-npm run tauri build    # produces Pasarela.app and a .dmg in src-tauri/target/release/bundle
+pnpm tauri build    # produces Pasarela.app and a .dmg in src-tauri/target/release/bundle
 ```
 
 Pasarela is not distributed through the App Store and is not notarized by Apple, so macOS shows **"Pasarela.app" Not Opened** the first time. To open it, click **Done**, then go to **System Settings → Privacy & Security**, scroll down to the message about Pasarela and click **Open Anyway**. You can also run `xattr -dr com.apple.quarantine Pasarela.app` once.

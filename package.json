@@ -23,5 +23,6 @@
     "typescript": "^7.0.2",
     "vite": "^8.4.2"
   },
-  "license": "GPL-3.0-only"
+  "license": "GPL-3.0-only",
+  "packageManager": "pnpm@11.1.2"
 }
