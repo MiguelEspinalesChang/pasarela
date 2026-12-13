@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { selectCompanion } from "./mascot";
 import { serverButton } from "./controls";
+import { addSpan, coveredBytes, fileProgress, transferEnded, type Span } from "./transfer";
 import type { DbiEventEnvelope, Device, EnvStatus, FileEntry, ServerStatus } from "./types";
 
 // ---------------------------------------------------------------------------
@@ -16,9 +17,14 @@ const state = {
   status: "stopped" as ServerStatus,
   session: 0,
   notice: "",
+  /** Unique bytes of each file that reached the console (drives the % bar). */
   sentByFile: new Map<string, number>(),
-  rangeBase: new Map<string, number>(),
+  /** Byte spans already served per file, merged so repeated reads count once. */
+  spans: new Map<string, Span[]>(),
+  /** The range being served right now, if any. */
+  inFlight: null as { name: string; offset: number; bytes: number } | null,
   activeFile: null as string | null,
+  lastActivity: 0,
   totalSent: 0,
   speed: 0,
 };
@@ -63,6 +69,16 @@ function log(message: string) {
   const pre = $("log");
   pre.textContent = logLines.join("\n");
   pre.scrollTop = pre.scrollHeight;
+}
+
+const TOAST_MS = 6000;
+
+/** Shows a short-lived alert above the footer. */
+function toast(title: string, detail: string) {
+  const item = el("div", "toast");
+  item.append(el("p", "toast-title", title), el("p", "toast-detail", detail));
+  $("toasts").append(item);
+  setTimeout(() => item.remove(), TOAST_MS);
 }
 
 // ---------------------------------------------------------------------------
@@ -214,9 +230,16 @@ function renderFiles() {
     if (sent > 0) meta.textContent += ` · ${formatBytes(sent)} sent`;
     info.append(title, meta);
     if (active) {
-      const bar = el("div", "sending-bar mt-1.5");
-      bar.setAttribute("aria-label", "Sending");
+      const percent = fileProgress(sent, file.size);
+      const bar = el("div", "progress-bar mt-1.5");
+      bar.setAttribute("role", "progressbar");
+      bar.setAttribute("aria-label", `Sending ${file.name}`);
+      bar.setAttribute("aria-valuenow", percent.toFixed(0));
+      const fill = el("div", "progress-fill");
+      fill.style.width = `${percent}%`;
+      bar.append(fill);
       info.append(bar);
+      meta.textContent += ` · ${percent.toFixed(0)}%`;
     }
 
     const remove = el("button", "btn-ghost", "✕");
@@ -311,7 +334,8 @@ async function toggleServer() {
   }
   state.notice = "";
   state.sentByFile.clear();
-  state.rangeBase.clear();
+  state.spans.clear();
+  state.inFlight = null;
   state.totalSent = 0;
   state.status = "starting";
   render();
@@ -354,19 +378,38 @@ function handleDbiEvent({ session, payload }: DbiEventEnvelope) {
     case "range":
       state.status = "transferring";
       state.activeFile = payload.name;
-      state.rangeBase.set(payload.name, state.sentByFile.get(payload.name) ?? 0);
+      state.lastActivity = Date.now();
+      state.inFlight = { name: payload.name, offset: payload.offset, bytes: 0 };
       break;
     case "progress": {
-      const base = state.rangeBase.get(payload.name) ?? 0;
-      const before = state.sentByFile.get(payload.name) ?? 0;
-      const now = base + payload.bytes;
-      state.totalSent += Math.max(0, now - before);
-      state.sentByFile.set(payload.name, now);
+      const range = state.inFlight;
+      if (!range || range.name !== payload.name) break;
+      // Footer traffic counts every byte sent; the file % counts each byte once.
+      state.totalSent += Math.max(0, payload.bytes - range.bytes);
+      range.bytes = payload.bytes;
+      state.lastActivity = Date.now();
+      const spans = addSpan(state.spans.get(payload.name) ?? [], range.offset, range.offset + payload.bytes);
+      state.sentByFile.set(payload.name, coveredBytes(spans));
       break;
     }
-    case "range_done":
-      state.status = "connected";
-      state.activeFile = null;
+    case "range_done": {
+      // Stay "transferring": the next range usually follows within milliseconds.
+      // The ticker below ends the transfer after a quiet period.
+      const range = state.inFlight;
+      if (range && range.name === payload.name) {
+        const spans = addSpan(state.spans.get(payload.name) ?? [], range.offset, range.offset + payload.size);
+        state.spans.set(payload.name, spans);
+        state.sentByFile.set(payload.name, coveredBytes(spans));
+      }
+      state.inFlight = null;
+      state.lastActivity = Date.now();
+      break;
+    }
+    case "file_done":
+      state.sentByFile.set(payload.name, Math.max(state.sentByFile.get(payload.name) ?? 0, payload.size));
+      log(`Sent ${payload.name} completely (${formatBytes(payload.size)})`);
+      // The adapter only knows the bytes arrived; DBI decides whether the install succeeds.
+      toast(`✓ ${payload.name} sent`, "Check the console for the install result.");
       break;
     case "disconnected":
       state.status = "waiting";
@@ -400,6 +443,11 @@ function handleDbiEvent({ session, payload }: DbiEventEnvelope) {
       log(payload.message);
       break;
   }
+  // A range interrupted by a disconnect, exit or stop never finishes: drop it.
+  if (state.status !== "transferring" && state.status !== "connected") {
+    state.inFlight = null;
+    state.activeFile = null;
+  }
   scheduleRender();
 }
 
@@ -407,6 +455,10 @@ let lastTotal = 0;
 setInterval(() => {
   state.speed = state.totalSent - lastTotal;
   lastTotal = state.totalSent;
+  if (state.status === "transferring" && transferEnded(state.lastActivity, Date.now(), state.inFlight !== null)) {
+    state.status = "connected";
+    state.activeFile = null;
+  }
   if (isRunning() || state.speed !== 0) scheduleRender();
 }, 1000);
 

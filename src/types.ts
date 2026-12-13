@@ -30,6 +30,7 @@ export type DbiEvent =
   | { event: "range"; name: string; offset: number; size: number }
   | { event: "progress"; name: string; bytes: number }
   | { event: "range_done"; name: string; size: number }
+  | { event: "file_done"; name: string; size: number }
   | { event: "disconnected" }
   | { event: "exit" }
   | { event: "error"; message: string }
