@@ -12,9 +12,10 @@
     <div class="flex h-full flex-col">
       <!-- Header -->
       <header class="flex items-center justify-between border-b border-line px-5 py-3">
-        <div class="flex items-baseline gap-2">
+        <div class="flex items-center gap-4">
           <span class="text-lg font-semibold tracking-tight">Pasarela</span>
-          <span class="text-xs text-muted">USB file bridge for DBI</span>
+          <!-- One tab per protocol: they never share state -->
+          <nav id="protocol-tabs" class="tabs" role="tablist" aria-label="Protocol"></nav>
         </div>
         <div class="flex items-center gap-2">
           <button id="help-open" class="btn-ghost" aria-label="Help and thanks">Help</button>
@@ -97,6 +98,36 @@
         </details>
       </main>
 
+      <!-- Browse SD over MTP (DBI: Start MTP connection) -->
+      <section id="mtp-view" class="hidden flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-5" aria-labelledby="mtp-title">
+        <div class="rounded-2xl border border-line bg-panel/60 px-4 py-3">
+          <div class="flex items-center justify-between gap-4">
+            <div class="min-w-0">
+              <h2 id="mtp-title" class="text-base font-semibold" tabindex="-1">Browse the console's SD card</h2>
+              <p id="mtp-status" class="mt-0.5 text-sm text-muted">
+                On the console open DBI, choose <strong>Start MTP connection</strong>, connect the USB-C cable and press Connect.
+              </p>
+            </div>
+            <div class="flex shrink-0 gap-2">
+              <button id="mtp-disconnect" class="btn-ghost hidden">Disconnect</button>
+              <button id="mtp-connect" class="btn-primary">Connect</button>
+            </div>
+          </div>
+          <p id="mtp-error" class="mt-2 hidden select-text text-sm text-danger" role="alert"></p>
+          <p class="mt-2 text-xs text-muted">Beta: browsing only. Copying files comes next.</p>
+        </div>
+
+        <div id="mtp-storages" class="flex flex-wrap gap-2"></div>
+
+        <section id="mtp-browser" class="hidden flex min-h-64 flex-1 flex-col">
+          <div class="flex items-center justify-between gap-2">
+            <nav aria-label="Folder path"><ol id="mtp-path" class="breadcrumbs"></ol></nav>
+            <button id="mtp-refresh" class="btn-ghost">Refresh</button>
+          </div>
+          <ul id="mtp-entries" class="mt-2 flex-1 divide-y divide-line overflow-y-auto rounded-2xl border border-line"></ul>
+        </section>
+      </section>
+
       <!-- Help and thanks (a page of its own; the breadcrumb leads back home) -->
       <section id="help-view" class="hidden min-h-0 flex-1 overflow-y-auto p-5" aria-labelledby="help-title">
         <nav aria-label="Breadcrumb">
@@ -114,6 +145,10 @@
               <li>Press <strong>Start</strong>.</li>
               <li>Connect the console via USB-C, open DBI and choose <strong>Run DBIbackend</strong>.</li>
             </ol>
+            <p class="mt-2 text-sm text-muted">
+              To look at the SD card instead, open the <strong>Browse SD</strong> tab and choose
+              <strong>Start MTP connection</strong> in DBI.
+            </p>
 
             <h3 class="section-title mt-4">Questions or problems?</h3>
             <p class="mt-2 text-sm text-muted">
@@ -146,7 +181,7 @@
       <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
 
       <!-- Footer -->
-      <footer class="flex items-center justify-between gap-4 border-t border-line px-5 py-3">
+      <footer id="install-footer" class="flex items-center justify-between gap-4 border-t border-line px-5 py-3">
         <div class="flex min-w-0 items-center gap-4">
           <div class="stat">
             <span class="stat-label">Speed</span>

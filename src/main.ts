@@ -4,9 +4,19 @@ import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { selectCompanion } from "./mascot";
 import { serverButton } from "./controls";
-import { breadcrumbs, type View } from "./navigation";
+import { breadcrumbs, TABS, type Tab, type View } from "./navigation";
+import { currentParent, enter, pathLabel, upTo, type Folder } from "./explorer";
 import { addSpan, coveredBytes, fileProgress, transferEnded, type Span } from "./transfer";
-import type { DbiEventEnvelope, Device, EnvStatus, FileEntry, ServerStatus } from "./types";
+import type {
+  DbiEventEnvelope,
+  Device,
+  EnvStatus,
+  FileEntry,
+  MtpConnection,
+  MtpEntry,
+  MtpStorage,
+  ServerStatus,
+} from "./types";
 
 // ---------------------------------------------------------------------------
 // State
@@ -150,7 +160,8 @@ function renderStatus() {
 function renderEnv() {
   const env = state.env;
   const banner = $("env-banner");
-  banner.classList.toggle("hidden", !env || env.ok);
+  // The Python requirements only matter for the Install (DBIbackend) tab.
+  banner.classList.toggle("hidden", !env || env.ok || currentView !== "home");
   if (env && !env.ok) {
     const missing = env.missing ?? [];
     $("env-title").textContent = missing.length
@@ -289,6 +300,22 @@ function renderFooter() {
 // ---------------------------------------------------------------------------
 
 let currentView: View = "home";
+/** Last protocol tab, where Help returns to. */
+let currentTab: Tab = "home";
+
+function renderTabs() {
+  const bar = $("protocol-tabs");
+  bar.replaceChildren();
+  for (const tab of TABS) {
+    const selected = currentView === tab.view;
+    const button = el("button", "tab");
+    button.setAttribute("role", "tab");
+    button.setAttribute("aria-selected", String(selected));
+    button.append(el("span", "", tab.label), el("span", "tab-protocol", tab.protocol));
+    button.addEventListener("click", () => showView(tab.view));
+    bar.append(button);
+  }
+}
 
 function renderBreadcrumbs() {
   const list = $("breadcrumbs");
@@ -308,18 +335,171 @@ function renderBreadcrumbs() {
   }
 }
 
-/** Switches between the home screen and the help page. Server state is untouched. */
+/** Switches screens. Neither the server nor the MTP connection is touched. */
 function showView(view: View) {
   currentView = view;
+  if (view !== "help") currentTab = view;
   $("home-view").classList.toggle("hidden", view !== "home");
+  $("mtp-view").classList.toggle("hidden", view !== "mtp");
   $("help-view").classList.toggle("hidden", view !== "help");
+  // Start, speed and sent belong to the Install (DBIbackend) tab only.
+  $("install-footer").classList.toggle("hidden", view !== "home");
+  renderTabs();
+  renderEnv();
   const helpButton = $("help-open");
   helpButton.classList.toggle("text-ink", view === "help");
   if (view === "help") helpButton.setAttribute("aria-current", "page");
   else helpButton.removeAttribute("aria-current");
   renderBreadcrumbs();
   // Move focus to the new page so keyboard and screen-reader users land in it.
-  (view === "help" ? $("help-title") : helpButton).focus();
+  if (view === "help") $("help-title").focus();
+  else if (view === "mtp") $("mtp-title").focus();
+  else helpButton.focus();
+}
+
+// ---------------------------------------------------------------------------
+// Browse SD (MTP). Independent from the DBIbackend server state above.
+// ---------------------------------------------------------------------------
+
+const mtp = {
+  connection: null as MtpConnection | null,
+  storage: null as MtpStorage | null,
+  path: [] as Folder[],
+  entries: [] as MtpEntry[],
+  busy: false,
+  error: "",
+};
+
+async function mtpRun(task: () => Promise<void>) {
+  if (mtp.busy) return;
+  mtp.busy = true;
+  mtp.error = "";
+  renderMtp();
+  try {
+    await task();
+  } catch (error) {
+    mtp.error = String(error);
+    log(`MTP: ${error}`);
+  } finally {
+    mtp.busy = false;
+    renderMtp();
+  }
+}
+
+function mtpConnect() {
+  return mtpRun(async () => {
+    mtp.connection = null;
+    mtp.storage = null;
+    mtp.path = [];
+    mtp.entries = [];
+    const connection = await invoke<MtpConnection>("mtp_connect");
+    mtp.connection = connection;
+    // Open the SD card right away when the console offers one.
+    const sd = connection.storages.find((s) => /sd/i.test(s.name)) ?? connection.storages[0];
+    if (sd) {
+      mtp.storage = sd;
+      mtp.entries = await invoke<MtpEntry[]>("mtp_list", { storage: sd.id, parent: null });
+    }
+  });
+}
+
+function mtpDisconnect() {
+  return mtpRun(async () => {
+    await invoke("mtp_disconnect");
+    mtp.connection = null;
+    mtp.storage = null;
+    mtp.path = [];
+    mtp.entries = [];
+  });
+}
+
+/** Loads the folder at `path` (current path by default) and commits it only on success. */
+function mtpLoad(path: Folder[] = mtp.path, storage: MtpStorage | null = mtp.storage) {
+  return mtpRun(async () => {
+    if (!storage) return;
+    const entries = await invoke<MtpEntry[]>("mtp_list", {
+      storage: storage.id,
+      parent: currentParent(path),
+    });
+    mtp.storage = storage;
+    mtp.path = path;
+    mtp.entries = entries;
+  }).then(() => {
+    if (mtp.error.startsWith("The console was disconnected")) mtp.connection = null;
+    renderMtp();
+  });
+}
+
+function renderMtp() {
+  const connected = mtp.connection !== null;
+  const connect = $<HTMLButtonElement>("mtp-connect");
+  connect.disabled = mtp.busy;
+  connect.textContent = mtp.busy ? "Working…" : connected ? "Reconnect" : "Connect";
+  $("mtp-disconnect").classList.toggle("hidden", !connected);
+
+  const status = $("mtp-status");
+  if (connected) status.textContent = `Connected to ${mtp.connection!.model || "the console"}.`;
+
+  const error = $("mtp-error");
+  error.textContent = mtp.error;
+  error.classList.toggle("hidden", !mtp.error);
+
+  const storages = $("mtp-storages");
+  storages.replaceChildren();
+  for (const storage of mtp.connection?.storages ?? []) {
+    const selected = mtp.storage?.id === storage.id;
+    const button = el("button", selected ? "btn-primary" : "btn-secondary");
+    button.textContent = storage.total
+      ? `${storage.name} · ${formatBytes(storage.free)} free`
+      : storage.name;
+    button.disabled = mtp.busy;
+    button.setAttribute("aria-pressed", String(selected));
+    button.addEventListener("click", () => mtpLoad([], storage));
+    storages.append(button);
+  }
+
+  $("mtp-browser").classList.toggle("hidden", !connected || !mtp.storage);
+  if (!mtp.storage) return;
+
+  const crumbs = $("mtp-path");
+  crumbs.replaceChildren();
+  const trail = [mtp.storage.name, ...mtp.path.map((folder) => folder.name)];
+  trail.forEach((name, depth) => {
+    const item = el("li", "breadcrumb");
+    if (depth === trail.length - 1) {
+      const here = el("span", "breadcrumb-current", name);
+      here.setAttribute("aria-current", "location");
+      item.append(here);
+    } else {
+      const link = el("button", "breadcrumb-link", name);
+      link.addEventListener("click", () => mtpLoad(upTo(mtp.path, depth)));
+      item.append(link);
+    }
+    crumbs.append(item);
+  });
+  crumbs.parentElement!.title = pathLabel(mtp.storage.name, mtp.path);
+
+  const list = $("mtp-entries");
+  list.replaceChildren();
+  if (mtp.entries.length === 0) {
+    list.append(el("li", "px-3 py-6 text-center text-sm text-muted", "This folder is empty."));
+  }
+  for (const entry of mtp.entries) {
+    const item = el("li", "flex items-center justify-between gap-3 px-3 py-2 text-sm");
+    const icon = entry.folder ? "📁" : "📄";
+    if (entry.folder) {
+      const open = el("button", "link-button min-w-0 truncate text-left", `${icon} ${entry.name}`);
+      open.disabled = mtp.busy;
+      open.addEventListener("click", () =>
+        mtpLoad(enter(mtp.path, { handle: entry.handle, name: entry.name })),
+      );
+      item.append(open);
+    } else {
+      item.append(el("span", "min-w-0 truncate", `${icon} ${entry.name}`));
+      item.append(el("span", "shrink-0 font-mono text-xs text-muted", formatBytes(entry.size)));
+    }
+    list.append(item);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -520,10 +700,14 @@ window.addEventListener("DOMContentLoaded", async () => {
   $("toggle-server").addEventListener("click", toggleServer);
   $("env-retry").addEventListener("click", checkEnvironment);
   $("help-open").addEventListener("click", () => showView("help"));
-  $("help-back").addEventListener("click", () => showView("home"));
+  $("help-back").addEventListener("click", () => showView(currentTab));
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && currentView !== "home") showView("home");
+    if (event.key === "Escape" && currentView === "help") showView(currentTab);
   });
+  $("mtp-connect").addEventListener("click", mtpConnect);
+  $("mtp-disconnect").addEventListener("click", mtpDisconnect);
+  $("mtp-refresh").addEventListener("click", () => mtpLoad());
+  renderTabs();
   $("help-issues").addEventListener("click", () => call("open_link", { target: "issues" }));
   $("help-repo").addEventListener("click", () => call("open_link", { target: "repo" }));
   $("help-log").addEventListener("click", () => call("reveal_log_file"));
