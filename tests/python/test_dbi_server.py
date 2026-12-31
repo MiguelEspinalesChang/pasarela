@@ -476,6 +476,27 @@ class WatcherTests(unittest.TestCase):
         self.assertEqual(dbi.classify_device(0x3000, lambda: "Resource busy"), "busy")
         self.assertEqual(dbi.classify_device(0x2000, lambda: None), "wrong_mode")
 
+    def test_device_item_never_touches_a_console_outside_dbibackend(self):
+        # In MTP mode the console belongs to the MTP browser: no claim, no descriptor reads.
+        touched = []
+        item = dbi.device_item(
+            "1-4", 0x057E, 0x201D,
+            try_claim=lambda: touched.append("claim"),
+            read_serial=lambda: touched.append("serial") or "X",
+        )
+        self.assertEqual(touched, [])
+        self.assertEqual(
+            item, {"id": "1-4", "vid": "057e", "pid": "201d", "state": "wrong_mode", "serial": None}
+        )
+
+    def test_device_item_reads_a_dbibackend_console(self):
+        item = dbi.device_item(
+            "1-4", 0x057E, 0x3000, try_claim=lambda: None, read_serial=lambda: "ABC"
+        )
+        self.assertEqual(
+            item, {"id": "1-4", "vid": "057e", "pid": "3000", "state": "ready", "serial": "ABC"}
+        )
+
     def test_emits_first_scan_and_only_changes(self):
         stop = threading.Event()
         rec = Recorder()
