@@ -46,3 +46,23 @@ export interface DbiEventEnvelope {
 }
 
 export type ServerStatus = "stopped" | "starting" | "waiting" | "connected" | "transferring" | "error";
+
+/** MTP storage (SD card, NAND, ...). Ids are strings: they are u64 in Rust. */
+export interface MtpStorage {
+  id: string;
+  name: string;
+  free: number;
+  total: number;
+}
+
+export interface MtpConnection {
+  model: string;
+  storages: MtpStorage[];
+}
+
+export interface MtpEntry {
+  handle: string;
+  name: string;
+  folder: boolean;
+  size: number;
+}
