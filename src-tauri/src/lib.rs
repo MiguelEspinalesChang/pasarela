@@ -3,6 +3,7 @@ mod backend;
 mod commands;
 mod files;
 mod links;
+mod mtp;
 mod python;
 
 use std::path::PathBuf;
@@ -167,6 +168,7 @@ pub(crate) fn stop_watcher(app: &AppHandle) -> bool {
 pub fn run() {
     tauri::Builder::default()
         .manage(AppState::default())
+        .manage(mtp::MtpState::default())
         .setup(|app| {
             let script = app
                 .path()
@@ -195,6 +197,9 @@ pub fn run() {
             commands::stop_server,
             commands::open_link,
             commands::reveal_log_file,
+            mtp::mtp_connect,
+            mtp::mtp_list,
+            mtp::mtp_disconnect,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Pasarela")
