@@ -27,6 +27,20 @@
             <span id="status-dot" class="size-2 rounded-full bg-idle"></span>
             <span id="status-text">Stopped</span>
           </div>
+          <!-- Version: a small corner button with a popover -->
+          <div class="relative">
+            <button
+              id="version-toggle"
+              class="version-toggle"
+              aria-label="App version"
+              aria-expanded="false"
+              aria-controls="version-popover"
+            >i</button>
+            <div id="version-popover" class="version-popover hidden" role="dialog" aria-label="App version">
+              <p class="text-sm font-medium">Pasarela</p>
+              <p id="version-text" class="mt-0.5 select-text font-mono text-xs text-muted"></p>
+            </div>
+          </div>
         </div>
       </header>
 
@@ -91,22 +105,29 @@
           </div>
         </section>
 
-        <!-- Log -->
-        <details id="log-panel" class="shrink-0 rounded-2xl border border-line">
-          <summary class="cursor-pointer rounded-2xl px-3 py-2 text-xs font-medium text-muted">Log</summary>
-          <pre id="log" class="max-h-40 select-text overflow-y-auto px-3 pb-3 font-mono text-[11px] leading-relaxed text-muted"></pre>
-        </details>
       </main>
 
       <!-- Browse SD over MTP (DBI: Start MTP connection) -->
       <section id="mtp-view" class="hidden flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-5" aria-labelledby="mtp-title">
-        <div class="rounded-2xl border border-line bg-panel/60 px-4 py-3">
+        <div id="mtp-companion" class="companion flex shrink-0 items-center gap-4 rounded-2xl border border-line bg-panel/60 px-4 py-3" data-size="large">
+          <img
+            id="mtp-mascot"
+            class="companion-img pointer-events-none shrink-0 object-contain"
+            src="/mascot/pasarela-browse-connect.png"
+            width="96"
+            height="144"
+            alt=""
+            aria-hidden="true"
+            draggable="false"
+          />
+          <div class="min-w-0 flex-1">
           <div class="flex items-center justify-between gap-4">
             <div class="min-w-0">
               <h2 id="mtp-title" class="text-base font-semibold" tabindex="-1">Browse the console's SD card</h2>
-              <p id="mtp-status" class="mt-0.5 text-sm text-muted">
+              <p id="mtp-status-idle" class="mt-0.5 text-sm text-muted">
                 On the console open DBI, choose <strong>Start MTP connection</strong>, connect the USB-C cable and press Connect.
               </p>
+              <p id="mtp-status-connected" class="mt-0.5 hidden text-sm text-muted"></p>
             </div>
             <div class="flex shrink-0 gap-2">
               <button id="mtp-disconnect" class="btn-ghost hidden">Disconnect</button>
@@ -114,19 +135,70 @@
             </div>
           </div>
           <p id="mtp-error" class="mt-2 hidden select-text text-sm text-danger" role="alert"></p>
-          <p class="mt-2 text-xs text-muted">Beta: browsing only. Copying files comes next.</p>
+          <p class="mt-2 text-xs text-muted">Beta: copy, move and delete files on the console. Drag files from Finder onto the list to copy them.</p>
+          </div>
         </div>
 
-        <div id="mtp-storages" class="flex flex-wrap gap-2"></div>
-
-        <section id="mtp-browser" class="hidden flex min-h-64 flex-1 flex-col">
-          <div class="flex items-center justify-between gap-2">
-            <nav aria-label="Folder path"><ol id="mtp-path" class="breadcrumbs"></ol></nav>
-            <button id="mtp-refresh" class="btn-ghost">Refresh</button>
+        <section id="mtp-browser" class="browser hidden" aria-label="Files on the console">
+          <!-- Volume, path and search -->
+          <div class="browser-bar">
+            <div id="mtp-volume"></div>
+            <nav class="min-w-0 flex-1 overflow-hidden" aria-label="Folder path"><ol id="mtp-path" class="breadcrumbs flex-nowrap"></ol></nav>
+            <label class="search-field">
+              <span id="mtp-search-icon" class="search-icon" aria-hidden="true"></span>
+              <span class="sr-only">Search this folder, or press Enter to search the whole volume</span>
+              <input id="mtp-search" class="search" type="search" placeholder="Filter · Enter searches volume" autocomplete="off" spellcheck="false" />
+            </label>
+            <button id="mtp-search-volume" class="btn-secondary btn-sm" title="Search every folder of this volume (Enter)">Search volume</button>
+            <button id="mtp-refresh" class="icon-button" title="Refresh" aria-label="Refresh"></button>
           </div>
-          <ul id="mtp-entries" class="mt-2 flex-1 divide-y divide-line overflow-y-auto rounded-2xl border border-line"></ul>
+
+          <!-- Actions on the selection -->
+          <div class="browser-actions" role="toolbar" aria-label="File actions">
+            <button id="mtp-upload" class="btn-primary btn-sm" title="Copy files or folders from your Mac into this folder">Copy from Mac…</button>
+            <button id="mtp-download" class="btn-secondary btn-sm" title="Copy the selection to a folder on your Mac">Copy to Mac…</button>
+            <span class="toolbar-sep" aria-hidden="true"></span>
+            <button id="mtp-cut" class="btn-secondary btn-sm" title="Cut (⌘X)">Cut</button>
+            <button id="mtp-paste" class="btn-secondary btn-sm" title="Paste here (⌘V)">Paste</button>
+            <button id="mtp-rename" class="btn-secondary btn-sm" title="Rename (F2)">Rename</button>
+            <button id="mtp-delete" class="btn-secondary btn-sm" title="Delete (⌘⌫)">Delete</button>
+            <span id="mtp-selection" class="ml-auto truncate text-xs text-muted" aria-live="polite"></span>
+          </div>
+
+          <!-- Running copy -->
+          <div id="mtp-progress" class="browser-progress hidden" role="status">
+            <div class="min-w-0 flex-1">
+              <p id="mtp-progress-text" class="truncate text-xs"></p>
+              <div class="progress-track"><div id="mtp-progress-fill" class="progress-fill"></div></div>
+            </div>
+            <button id="mtp-cancel" class="btn-ghost btn-sm">Cancel</button>
+          </div>
+          <div id="mtp-choice" class="browser-choice hidden" role="alertdialog" aria-label="Name already in use"></div>
+          <div id="mtp-results" class="browser-results hidden">
+            <p id="mtp-results-text" class="min-w-0 flex-1 truncate" aria-live="polite"></p>
+            <button id="mtp-results-close" class="btn-ghost btn-sm">Back to folder</button>
+          </div>
+          <p id="mtp-message" class="browser-message hidden select-text" role="status"></p>
+          <p id="mtp-notice" class="browser-message hidden text-warn" role="status"></p>
+
+          <!-- File list -->
+          <div class="browser-head">
+            <input id="mtp-select-all" type="checkbox" class="checkbox" aria-label="Select all items" />
+            <span aria-hidden="true">Name</span>
+            <span class="text-right" aria-hidden="true">Size</span>
+          </div>
+          <ul id="mtp-entries" class="browser-list" aria-label="Folder contents"></ul>
+          <div id="mtp-drop" class="browser-drop hidden" aria-hidden="true">Drop to copy into this folder</div>
         </section>
       </section>
+
+      <!-- Log: one log for the whole app, shown under both protocol tabs -->
+      <div id="log-dock" class="shrink-0 px-5 pb-3">
+        <details id="log-panel" class="rounded-2xl border border-line">
+          <summary class="cursor-pointer rounded-2xl px-3 py-2 text-xs font-medium text-muted">Log</summary>
+          <pre id="log" class="max-h-40 select-text overflow-y-auto px-3 pb-3 font-mono text-[11px] leading-relaxed text-muted"></pre>
+        </details>
+      </div>
 
       <!-- Help and thanks (a page of its own; the breadcrumb leads back home) -->
       <section id="help-view" class="hidden min-h-0 flex-1 overflow-y-auto p-5" aria-labelledby="help-title">
@@ -173,7 +245,7 @@
           </div>
         </div>
         <div class="mt-4 flex justify-end">
-          <button id="help-back" class="btn-secondary">← Back to home</button>
+          <button id="help-back" class="btn-secondary">← Back</button>
         </div>
       </section>
 

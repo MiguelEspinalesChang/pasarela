@@ -53,11 +53,24 @@ export interface MtpStorage {
   name: string;
   free: number;
   total: number;
+  /** Accepts uploads, deletes and renames. */
+  writable: boolean;
+}
+
+/** What the console says it supports over MTP. */
+export interface MtpCapabilities {
+  upload: boolean;
+  delete: boolean;
+  rename: boolean;
+  move: boolean;
+  copy: boolean;
+  create_folder: boolean;
 }
 
 export interface MtpConnection {
   model: string;
   storages: MtpStorage[];
+  capabilities: MtpCapabilities;
 }
 
 export interface MtpEntry {

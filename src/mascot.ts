@@ -49,3 +49,17 @@ export function selectCompanion({ status, hasFiles, envOk }: CompanionInput): Co
         : companion("welcome", "large", "Welcome to Pasarela", "Add files or folders to get started.");
   }
 }
+
+/**
+ * Mascot for the Browse SD (MTP) tab: the cable pose before connecting, the magnifying
+ * glass while browsing, and the error pose when connecting failed. Sizes mirror Install:
+ * large while idle, compact once there is content to look at.
+ */
+export function browseMascot({ connected, error }: { connected: boolean; error: boolean }): {
+  src: string;
+  size: Companion["size"];
+} {
+  if (connected) return { src: "/mascot/pasarela-browse-explore.png", size: "compact" };
+  const src = error ? "/mascot/pasarela-error.png" : "/mascot/pasarela-browse-connect.png";
+  return { src, size: "large" };
+}
