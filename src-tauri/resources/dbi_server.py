@@ -505,10 +505,33 @@ def serve(
 
 
 def classify_device(pid: int, try_claim: Callable[[], Optional[str]]) -> str:
-    """Return `ready`, `busy` or `wrong_mode` for a Nintendo-vendor device."""
+    """Return `ready`, `busy` or `wrong_mode` for a device from the console vendor."""
     if pid != DBI_PID:
         return "wrong_mode"
     return "ready" if try_claim() is None else "busy"
+
+
+def device_item(
+    device_id: str,
+    vid: int,
+    pid: int,
+    try_claim: Callable[[], Optional[str]],
+    read_serial: Callable[[], Optional[str]],
+) -> dict:
+    """Describe one device from the console vendor for the UI.
+
+    Only a console in DBIbackend mode is claimed or has its descriptors read. In any other
+    mode (for example DBI's MTP responder) the device is left alone, so the watcher never
+    competes with the MTP browser for it.
+    """
+    state = classify_device(pid, try_claim)
+    return {
+        "id": device_id,
+        "vid": f"{vid:04x}",
+        "pid": f"{pid:04x}",
+        "state": state,
+        "serial": read_serial() if pid == DBI_PID else None,
+    }
 
 
 def watch(
@@ -548,13 +571,13 @@ def pyusb_enumerate(backend) -> List[dict]:
                 usb.util.dispose_resources(dev)
 
         items.append(
-            {
-                "id": f"{dev.bus}-{dev.address}",
-                "vid": f"{dev.idVendor:04x}",
-                "pid": f"{dev.idProduct:04x}",
-                "state": classify_device(dev.idProduct, try_claim),
-                "serial": _read_serial(dev),
-            }
+            device_item(
+                f"{dev.bus}-{dev.address}",
+                dev.idVendor,
+                dev.idProduct,
+                try_claim=try_claim,
+                read_serial=lambda dev=dev: _read_serial(dev),
+            )
         )
     items.sort(key=lambda item: item["id"])
     return items
