@@ -3,10 +3,22 @@ import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { selectCompanion } from "./mascot";
+import { versionLabel } from "./version";
 import { serverButton } from "./controls";
-import { breadcrumbs, type View } from "./navigation";
+import { breadcrumbs, TABS, type Tab, type View } from "./navigation";
+import { renderBreadcrumbs as drawBreadcrumbs } from "./components/breadcrumbs";
+import { toast } from "./components/toast";
+import * as mtpBrowser from "./features/mtp-browser";
+import { $, el, formatBytes } from "./ui/dom";
+import { log } from "./ui/log";
 import { addSpan, coveredBytes, fileProgress, transferEnded, type Span } from "./transfer";
-import type { DbiEventEnvelope, Device, EnvStatus, FileEntry, ServerStatus } from "./types";
+import type {
+  DbiEventEnvelope,
+  Device,
+  EnvStatus,
+  FileEntry,
+  ServerStatus,
+} from "./types";
 
 // ---------------------------------------------------------------------------
 // State
@@ -31,57 +43,7 @@ const state = {
   speed: 0,
 };
 
-const MAX_LOG_LINES = 500;
-const logLines: string[] = [];
-
 const isRunning = () => !["stopped", "error"].includes(state.status);
-
-// ---------------------------------------------------------------------------
-// DOM helpers
-// ---------------------------------------------------------------------------
-
-const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className = "",
-  text = "",
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text) node.textContent = text;
-  return node;
-}
-
-function formatBytes(bytes: number): string {
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let value = bytes;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit++;
-  }
-  return `${value.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`;
-}
-
-function log(message: string) {
-  const time = new Date().toLocaleTimeString();
-  logLines.push(`[${time}] ${message}`);
-  if (logLines.length > MAX_LOG_LINES) logLines.splice(0, logLines.length - MAX_LOG_LINES);
-  const pre = $("log");
-  pre.textContent = logLines.join("\n");
-  pre.scrollTop = pre.scrollHeight;
-}
-
-const TOAST_MS = 6000;
-
-/** Shows a short-lived alert above the footer. */
-function toast(title: string, detail: string) {
-  const item = el("div", "toast");
-  item.append(el("p", "toast-title", title), el("p", "toast-detail", detail));
-  $("toasts").append(item);
-  setTimeout(() => item.remove(), TOAST_MS);
-}
 
 // ---------------------------------------------------------------------------
 // Rendering (throttled to ~10 fps)
@@ -150,7 +112,8 @@ function renderStatus() {
 function renderEnv() {
   const env = state.env;
   const banner = $("env-banner");
-  banner.classList.toggle("hidden", !env || env.ok);
+  // The Python requirements only matter for the Install (DBIbackend) tab.
+  banner.classList.toggle("hidden", !env || env.ok || currentView === "mtp");
   if (env && !env.ok) {
     const missing = env.missing ?? [];
     $("env-title").textContent = missing.length
@@ -192,7 +155,7 @@ function renderDevices() {
 
   for (const device of state.devices) {
     const view = DEVICE_VIEW[device.state];
-    const name = device.pid === "3000" ? "DBI console" : "Nintendo device";
+    const name = device.pid === "3000" ? "DBI console" : "Console";
     const title = `${device.vid}:${device.pid} · bus ${device.id}${device.serial ? ` · ${device.serial}` : ""}`;
     container.append(deviceChip(name, view.label, view.badge, title));
   }
@@ -289,37 +252,73 @@ function renderFooter() {
 // ---------------------------------------------------------------------------
 
 let currentView: View = "home";
+/** Last protocol tab, where Help returns to. */
+let currentTab: Tab = "home";
 
-function renderBreadcrumbs() {
-  const list = $("breadcrumbs");
-  list.replaceChildren();
-  for (const crumb of breadcrumbs(currentView)) {
-    const item = el("li", "breadcrumb");
-    if (crumb.current) {
-      const here = el("span", "breadcrumb-current", crumb.label);
-      here.setAttribute("aria-current", "page");
-      item.append(here);
-    } else {
-      const link = el("button", "breadcrumb-link", crumb.label);
-      link.addEventListener("click", () => showView(crumb.view));
-      item.append(link);
-    }
-    list.append(item);
+function renderTabs() {
+  const bar = $("protocol-tabs");
+  bar.replaceChildren();
+  for (const tab of TABS) {
+    const selected = currentView === tab.view;
+    const button = el("button", "tab");
+    button.setAttribute("role", "tab");
+    button.setAttribute("aria-selected", String(selected));
+    button.append(el("span", "", tab.label), el("span", "tab-protocol", tab.protocol));
+    button.dataset.view = tab.view;
+    button.addEventListener("click", () => {
+      showView(tab.view);
+      // The bar was rebuilt: give focus back to the selected tab.
+      $("protocol-tabs").querySelector<HTMLButtonElement>(`[data-view="${tab.view}"]`)?.focus();
+    });
+    bar.append(button);
   }
 }
 
-/** Switches between the home screen and the help page. Server state is untouched. */
+function renderBreadcrumbs() {
+  drawBreadcrumbs(
+    $("breadcrumbs"),
+    breadcrumbs(currentView).map((crumb) => ({
+      label: crumb.label,
+      onSelect: crumb.current ? undefined : () => showView(crumb.view),
+    })),
+  );
+}
+
+/** Changes screens. Neither the server nor the MTP connection is touched. */
 function showView(view: View) {
+  const previous = currentView;
   currentView = view;
+  if (view !== "help") currentTab = view;
   $("home-view").classList.toggle("hidden", view !== "home");
+  $("mtp-view").classList.toggle("hidden", view !== "mtp");
   $("help-view").classList.toggle("hidden", view !== "help");
+  $("log-dock").classList.toggle("hidden", view === "help");
+  // Start, speed and sent belong to the Install (DBIbackend) tab only.
+  $("install-footer").classList.toggle("hidden", view !== "home");
+  renderTabs();
+  renderEnv();
   const helpButton = $("help-open");
   helpButton.classList.toggle("text-ink", view === "help");
   if (view === "help") helpButton.setAttribute("aria-current", "page");
   else helpButton.removeAttribute("aria-current");
   renderBreadcrumbs();
   // Move focus to the new page so keyboard and screen-reader users land in it.
-  (view === "help" ? $("help-title") : helpButton).focus();
+  // Move focus only when entering or leaving Help; a tab click keeps focus on its tab.
+  if (view === "help") $("help-title").focus();
+  else if (previous === "help") helpButton.focus();
+}
+
+// ---------------------------------------------------------------------------
+// Version popover
+// ---------------------------------------------------------------------------
+
+const versionOpen = () => !$("version-popover").classList.contains("hidden");
+
+function setVersionOpen(open: boolean, returnFocus = false) {
+  $("version-popover").classList.toggle("hidden", !open);
+  const toggle = $("version-toggle");
+  toggle.setAttribute("aria-expanded", String(open));
+  if (returnFocus) toggle.focus();
 }
 
 // ---------------------------------------------------------------------------
@@ -520,24 +519,45 @@ window.addEventListener("DOMContentLoaded", async () => {
   $("toggle-server").addEventListener("click", toggleServer);
   $("env-retry").addEventListener("click", checkEnvironment);
   $("help-open").addEventListener("click", () => showView("help"));
-  $("help-back").addEventListener("click", () => showView("home"));
+  $("help-back").addEventListener("click", () => showView(currentTab));
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && currentView !== "home") showView("home");
+    if (event.key !== "Escape") return;
+    if (versionOpen()) setVersionOpen(false, true);
+    else if (currentView === "help") showView(currentTab);
   });
+  $("version-toggle").addEventListener("click", (event) => {
+    event.stopPropagation();
+    setVersionOpen(!versionOpen());
+  });
+  // A click anywhere outside the popover closes it.
+  document.addEventListener("click", (event) => {
+    if (versionOpen() && !$("version-popover").contains(event.target as Node)) setVersionOpen(false);
+  });
+  await mtpBrowser.initMtpBrowser({ isActive: () => currentView === "mtp" });
+  renderTabs();
   $("help-issues").addEventListener("click", () => call("open_link", { target: "issues" }));
   $("help-repo").addEventListener("click", () => call("open_link", { target: "repo" }));
   $("help-log").addEventListener("click", () => call("reveal_log_file"));
   getVersion()
-    .then((version) => ($("app-version").textContent = `v${version}`))
+    .then((version) => {
+      $("version-text").textContent = versionLabel(version, __BUILD_DATE__, import.meta.env.DEV);
+      $("app-version").textContent = versionLabel(version, __BUILD_DATE__, import.meta.env.DEV);
+    })
     .catch(() => undefined);
   $("env-copy").addEventListener("click", () => navigator.clipboard.writeText(state.env?.hint ?? ""));
 
   const dropZone = $("drop-zone");
   await getCurrentWebview().onDragDropEvent(({ payload }) => {
-    const hovering = payload.type === "enter" || payload.type === "over";
+    // A drop goes to the tab on screen: the Install queue, or the open console folder.
+    if (currentView === "mtp") {
+      mtpBrowser.handleDrop(payload.type, payload.type === "drop" ? payload.paths : []);
+      return;
+    }
+    const onInstall = currentView === "home";
+    const hovering = onInstall && (payload.type === "enter" || payload.type === "over");
     dropZone.classList.toggle("border-accent", hovering && !isRunning());
     dropZone.classList.toggle("bg-accent/5", hovering && !isRunning());
-    if (payload.type === "drop") addPaths(payload.paths);
+    if (payload.type === "drop" && onInstall) addPaths(payload.paths);
   });
 
   await listen<DbiEventEnvelope>("dbi-event", ({ payload }) => handleDbiEvent(payload));

@@ -13,6 +13,8 @@ the interface has already been changed.
 | Starting / waiting for USB | `public/mascot/pasarela-connecting.png` | `/mascot/pasarela-connecting.png` |
 | Sending file data | `public/mascot/pasarela-sharing.png` | `/mascot/pasarela-sharing.png` |
 | App error | `public/mascot/pasarela-error.png` | `/mascot/pasarela-error.png` |
+| Browse SD, before connecting (MTP) | `public/mascot/pasarela-browse-connect.png` | `/mascot/pasarela-browse-connect.png` |
+| Browse SD, browsing (MTP) | `public/mascot/pasarela-browse-explore.png` | `/mascot/pasarela-browse-explore.png` |
 
 All four files are 1024 × 1536 PNGs with an alpha channel. They are static
 illustrations, not SVGs or animations. Keep them local; no remote image service
@@ -156,6 +158,8 @@ body per image, transparent background, no labels or watermark.
 | Connecting | Plug one USB-C cable into a compact server's front port, with the other hand steadying the server; preserve the mascot identity, no success checkmark. |
 | Sharing | Present a tray with a blue folder, two documents and a sending arrow; no completion claim. |
 | Error | Mildly concerned but reassuring expression, one hand to cheek and an amber warning placard; preserve identity, no tears, panic or data-loss imagery. |
+| Browse connect (2026-12-31, Codex image tool, the 4 poses above as references) | Friendly; USB-C cable in one hand, generic microSD card offered in the other; no checkmarks. |
+| Browse explore (2026-12-31, same) | Curious; magnifying glass over an open blue folder with a few blank file sheets; no text. |
 | App icon | Close-up face and shoulders, simplified clean outlines, cobalt rounded-square tile, visible bridge brooch; no props or lettering. |
 
 These are prompt briefs, not a guarantee of deterministic reproduction. Review

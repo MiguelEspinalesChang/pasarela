@@ -3,6 +3,8 @@ mod backend;
 mod commands;
 mod files;
 mod links;
+mod mtp;
+mod mtp_files;
 mod python;
 
 use std::path::PathBuf;
@@ -167,6 +169,7 @@ pub(crate) fn stop_watcher(app: &AppHandle) -> bool {
 pub fn run() {
     tauri::Builder::default()
         .manage(AppState::default())
+        .manage(mtp::MtpState::default())
         .setup(|app| {
             let script = app
                 .path()
@@ -195,6 +198,18 @@ pub fn run() {
             commands::stop_server,
             commands::open_link,
             commands::reveal_log_file,
+            mtp::mtp_connect,
+            mtp::mtp_list,
+            mtp::mtp_disconnect,
+            mtp::mtp_upload,
+            mtp::mtp_download,
+            mtp::mtp_delete,
+            mtp::mtp_move,
+            mtp::mtp_rename,
+            mtp::mtp_search,
+            mtp::mtp_cancel,
+            mtp::mtp_pick_upload,
+            mtp::mtp_pick_folder,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Pasarela")
@@ -208,6 +223,8 @@ pub fn run() {
                 for (_, adapter) in server.into_iter().chain(watcher) {
                     adapter.kill();
                 }
+                // End the console's MTP session; bounded, so quitting never hangs.
+                tauri::async_runtime::block_on(mtp::shutdown(&app.state::<mtp::MtpState>()));
             }
         });
 }

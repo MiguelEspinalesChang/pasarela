@@ -1,5 +1,8 @@
-/** Top-level screens of the app. */
-export type View = "home" | "help";
+/** Top-level screens of the app. `home` is the DBIbackend install screen. */
+export type View = "home" | "mtp" | "help";
+
+/** Screens reachable from the protocol tab bar; each one is a separate protocol. */
+export type Tab = Exclude<View, "help">;
 
 export interface Crumb {
   label: string;
@@ -7,7 +10,19 @@ export interface Crumb {
   current: boolean;
 }
 
-const LABELS: Record<View, string> = { home: "Home", help: "Help & thanks" };
+export interface TabInfo {
+  view: Tab;
+  label: string;
+  protocol: string;
+}
+
+/** The two protocols, kept apart so one never affects the other. */
+export const TABS: TabInfo[] = [
+  { view: "home", label: "Install", protocol: "DBIbackend" },
+  { view: "mtp", label: "Browse SD", protocol: "MTP" },
+];
+
+const LABELS: Record<View, string> = { home: "Home", mtp: "Browse SD (MTP)", help: "Help & thanks" };
 
 /** Breadcrumb trail for a view: always starts at Home, the last crumb is the current page. */
 export function breadcrumbs(view: View): Crumb[] {

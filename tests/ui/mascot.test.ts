@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { selectCompanion } from "../../src/mascot.ts";
+import { browseMascot, selectCompanion } from "../../src/mascot.ts";
 
 const cases = [
   // [status, hasFiles, envOk, pose, size, title]
@@ -38,4 +38,24 @@ test("environment problems do not override a running server", () => {
 test("leaving a transfer returns to the real next state", () => {
   assert.equal(selectCompanion({ status: "connected", hasFiles: true, envOk: true }).pose, "welcome");
   assert.equal(selectCompanion({ status: "waiting", hasFiles: true, envOk: true }).pose, "connecting");
+});
+
+test("Browse SD shows the cable pose before connecting", () => {
+  assert.deepEqual(browseMascot({ connected: false, error: false }), {
+    src: "/mascot/pasarela-browse-connect.png",
+    size: "large",
+  });
+});
+
+test("Browse SD shows the magnifying glass while browsing", () => {
+  const browsing = { src: "/mascot/pasarela-browse-explore.png", size: "compact" };
+  assert.deepEqual(browseMascot({ connected: true, error: false }), browsing);
+  assert.deepEqual(browseMascot({ connected: true, error: true }), browsing);
+});
+
+test("Browse SD shows the error pose when connecting failed", () => {
+  assert.deepEqual(browseMascot({ connected: false, error: true }), {
+    src: "/mascot/pasarela-error.png",
+    size: "large",
+  });
 });
