@@ -3,18 +3,20 @@ import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { selectCompanion } from "./mascot";
+import { versionLabel } from "./version";
 import { serverButton } from "./controls";
 import { breadcrumbs, TABS, type Tab, type View } from "./navigation";
-import { currentParent, enter, pathLabel, upTo, type Folder } from "./explorer";
+import { renderBreadcrumbs as drawBreadcrumbs } from "./components/breadcrumbs";
+import { toast } from "./components/toast";
+import * as mtpBrowser from "./features/mtp-browser";
+import { $, el, formatBytes } from "./ui/dom";
+import { log } from "./ui/log";
 import { addSpan, coveredBytes, fileProgress, transferEnded, type Span } from "./transfer";
 import type {
   DbiEventEnvelope,
   Device,
   EnvStatus,
   FileEntry,
-  MtpConnection,
-  MtpEntry,
-  MtpStorage,
   ServerStatus,
 } from "./types";
 
@@ -41,57 +43,7 @@ const state = {
   speed: 0,
 };
 
-const MAX_LOG_LINES = 500;
-const logLines: string[] = [];
-
 const isRunning = () => !["stopped", "error"].includes(state.status);
-
-// ---------------------------------------------------------------------------
-// DOM helpers
-// ---------------------------------------------------------------------------
-
-const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className = "",
-  text = "",
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text) node.textContent = text;
-  return node;
-}
-
-function formatBytes(bytes: number): string {
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let value = bytes;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit++;
-  }
-  return `${value.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`;
-}
-
-function log(message: string) {
-  const time = new Date().toLocaleTimeString();
-  logLines.push(`[${time}] ${message}`);
-  if (logLines.length > MAX_LOG_LINES) logLines.splice(0, logLines.length - MAX_LOG_LINES);
-  const pre = $("log");
-  pre.textContent = logLines.join("\n");
-  pre.scrollTop = pre.scrollHeight;
-}
-
-const TOAST_MS = 6000;
-
-/** Shows a short-lived alert above the footer. */
-function toast(title: string, detail: string) {
-  const item = el("div", "toast");
-  item.append(el("p", "toast-title", title), el("p", "toast-detail", detail));
-  $("toasts").append(item);
-  setTimeout(() => item.remove(), TOAST_MS);
-}
 
 // ---------------------------------------------------------------------------
 // Rendering (throttled to ~10 fps)
@@ -161,7 +113,7 @@ function renderEnv() {
   const env = state.env;
   const banner = $("env-banner");
   // The Python requirements only matter for the Install (DBIbackend) tab.
-  banner.classList.toggle("hidden", !env || env.ok || currentView !== "home");
+  banner.classList.toggle("hidden", !env || env.ok || currentView === "mtp");
   if (env && !env.ok) {
     const missing = env.missing ?? [];
     $("env-title").textContent = missing.length
@@ -203,7 +155,7 @@ function renderDevices() {
 
   for (const device of state.devices) {
     const view = DEVICE_VIEW[device.state];
-    const name = device.pid === "3000" ? "DBI console" : "Nintendo device";
+    const name = device.pid === "3000" ? "DBI console" : "Console";
     const title = `${device.vid}:${device.pid} · bus ${device.id}${device.serial ? ` · ${device.serial}` : ""}`;
     container.append(deviceChip(name, view.label, view.badge, title));
   }
@@ -312,36 +264,35 @@ function renderTabs() {
     button.setAttribute("role", "tab");
     button.setAttribute("aria-selected", String(selected));
     button.append(el("span", "", tab.label), el("span", "tab-protocol", tab.protocol));
-    button.addEventListener("click", () => showView(tab.view));
+    button.dataset.view = tab.view;
+    button.addEventListener("click", () => {
+      showView(tab.view);
+      // The bar was rebuilt: give focus back to the selected tab.
+      $("protocol-tabs").querySelector<HTMLButtonElement>(`[data-view="${tab.view}"]`)?.focus();
+    });
     bar.append(button);
   }
 }
 
 function renderBreadcrumbs() {
-  const list = $("breadcrumbs");
-  list.replaceChildren();
-  for (const crumb of breadcrumbs(currentView)) {
-    const item = el("li", "breadcrumb");
-    if (crumb.current) {
-      const here = el("span", "breadcrumb-current", crumb.label);
-      here.setAttribute("aria-current", "page");
-      item.append(here);
-    } else {
-      const link = el("button", "breadcrumb-link", crumb.label);
-      link.addEventListener("click", () => showView(crumb.view));
-      item.append(link);
-    }
-    list.append(item);
-  }
+  drawBreadcrumbs(
+    $("breadcrumbs"),
+    breadcrumbs(currentView).map((crumb) => ({
+      label: crumb.label,
+      onSelect: crumb.current ? undefined : () => showView(crumb.view),
+    })),
+  );
 }
 
-/** Switches screens. Neither the server nor the MTP connection is touched. */
+/** Changes screens. Neither the server nor the MTP connection is touched. */
 function showView(view: View) {
+  const previous = currentView;
   currentView = view;
   if (view !== "help") currentTab = view;
   $("home-view").classList.toggle("hidden", view !== "home");
   $("mtp-view").classList.toggle("hidden", view !== "mtp");
   $("help-view").classList.toggle("hidden", view !== "help");
+  $("log-dock").classList.toggle("hidden", view === "help");
   // Start, speed and sent belong to the Install (DBIbackend) tab only.
   $("install-footer").classList.toggle("hidden", view !== "home");
   renderTabs();
@@ -352,154 +303,22 @@ function showView(view: View) {
   else helpButton.removeAttribute("aria-current");
   renderBreadcrumbs();
   // Move focus to the new page so keyboard and screen-reader users land in it.
+  // Move focus only when entering or leaving Help; a tab click keeps focus on its tab.
   if (view === "help") $("help-title").focus();
-  else if (view === "mtp") $("mtp-title").focus();
-  else helpButton.focus();
+  else if (previous === "help") helpButton.focus();
 }
 
 // ---------------------------------------------------------------------------
-// Browse SD (MTP). Independent from the DBIbackend server state above.
+// Version popover
 // ---------------------------------------------------------------------------
 
-const mtp = {
-  connection: null as MtpConnection | null,
-  storage: null as MtpStorage | null,
-  path: [] as Folder[],
-  entries: [] as MtpEntry[],
-  busy: false,
-  error: "",
-};
+const versionOpen = () => !$("version-popover").classList.contains("hidden");
 
-async function mtpRun(task: () => Promise<void>) {
-  if (mtp.busy) return;
-  mtp.busy = true;
-  mtp.error = "";
-  renderMtp();
-  try {
-    await task();
-  } catch (error) {
-    mtp.error = String(error);
-    log(`MTP: ${error}`);
-  } finally {
-    mtp.busy = false;
-    renderMtp();
-  }
-}
-
-function mtpConnect() {
-  return mtpRun(async () => {
-    mtp.connection = null;
-    mtp.storage = null;
-    mtp.path = [];
-    mtp.entries = [];
-    const connection = await invoke<MtpConnection>("mtp_connect");
-    mtp.connection = connection;
-    // Open the SD card right away when the console offers one.
-    const sd = connection.storages.find((s) => /sd/i.test(s.name)) ?? connection.storages[0];
-    if (sd) {
-      mtp.storage = sd;
-      mtp.entries = await invoke<MtpEntry[]>("mtp_list", { storage: sd.id, parent: null });
-    }
-  });
-}
-
-function mtpDisconnect() {
-  return mtpRun(async () => {
-    await invoke("mtp_disconnect");
-    mtp.connection = null;
-    mtp.storage = null;
-    mtp.path = [];
-    mtp.entries = [];
-  });
-}
-
-/** Loads the folder at `path` (current path by default) and commits it only on success. */
-function mtpLoad(path: Folder[] = mtp.path, storage: MtpStorage | null = mtp.storage) {
-  return mtpRun(async () => {
-    if (!storage) return;
-    const entries = await invoke<MtpEntry[]>("mtp_list", {
-      storage: storage.id,
-      parent: currentParent(path),
-    });
-    mtp.storage = storage;
-    mtp.path = path;
-    mtp.entries = entries;
-  }).then(() => {
-    if (mtp.error.startsWith("The console was disconnected")) mtp.connection = null;
-    renderMtp();
-  });
-}
-
-function renderMtp() {
-  const connected = mtp.connection !== null;
-  const connect = $<HTMLButtonElement>("mtp-connect");
-  connect.disabled = mtp.busy;
-  connect.textContent = mtp.busy ? "Working…" : connected ? "Reconnect" : "Connect";
-  $("mtp-disconnect").classList.toggle("hidden", !connected);
-
-  const status = $("mtp-status");
-  if (connected) status.textContent = `Connected to ${mtp.connection!.model || "the console"}.`;
-
-  const error = $("mtp-error");
-  error.textContent = mtp.error;
-  error.classList.toggle("hidden", !mtp.error);
-
-  const storages = $("mtp-storages");
-  storages.replaceChildren();
-  for (const storage of mtp.connection?.storages ?? []) {
-    const selected = mtp.storage?.id === storage.id;
-    const button = el("button", selected ? "btn-primary" : "btn-secondary");
-    button.textContent = storage.total
-      ? `${storage.name} · ${formatBytes(storage.free)} free`
-      : storage.name;
-    button.disabled = mtp.busy;
-    button.setAttribute("aria-pressed", String(selected));
-    button.addEventListener("click", () => mtpLoad([], storage));
-    storages.append(button);
-  }
-
-  $("mtp-browser").classList.toggle("hidden", !connected || !mtp.storage);
-  if (!mtp.storage) return;
-
-  const crumbs = $("mtp-path");
-  crumbs.replaceChildren();
-  const trail = [mtp.storage.name, ...mtp.path.map((folder) => folder.name)];
-  trail.forEach((name, depth) => {
-    const item = el("li", "breadcrumb");
-    if (depth === trail.length - 1) {
-      const here = el("span", "breadcrumb-current", name);
-      here.setAttribute("aria-current", "location");
-      item.append(here);
-    } else {
-      const link = el("button", "breadcrumb-link", name);
-      link.addEventListener("click", () => mtpLoad(upTo(mtp.path, depth)));
-      item.append(link);
-    }
-    crumbs.append(item);
-  });
-  crumbs.parentElement!.title = pathLabel(mtp.storage.name, mtp.path);
-
-  const list = $("mtp-entries");
-  list.replaceChildren();
-  if (mtp.entries.length === 0) {
-    list.append(el("li", "px-3 py-6 text-center text-sm text-muted", "This folder is empty."));
-  }
-  for (const entry of mtp.entries) {
-    const item = el("li", "flex items-center justify-between gap-3 px-3 py-2 text-sm");
-    const icon = entry.folder ? "📁" : "📄";
-    if (entry.folder) {
-      const open = el("button", "link-button min-w-0 truncate text-left", `${icon} ${entry.name}`);
-      open.disabled = mtp.busy;
-      open.addEventListener("click", () =>
-        mtpLoad(enter(mtp.path, { handle: entry.handle, name: entry.name })),
-      );
-      item.append(open);
-    } else {
-      item.append(el("span", "min-w-0 truncate", `${icon} ${entry.name}`));
-      item.append(el("span", "shrink-0 font-mono text-xs text-muted", formatBytes(entry.size)));
-    }
-    list.append(item);
-  }
+function setVersionOpen(open: boolean, returnFocus = false) {
+  $("version-popover").classList.toggle("hidden", !open);
+  const toggle = $("version-toggle");
+  toggle.setAttribute("aria-expanded", String(open));
+  if (returnFocus) toggle.focus();
 }
 
 // ---------------------------------------------------------------------------
@@ -702,26 +521,43 @@ window.addEventListener("DOMContentLoaded", async () => {
   $("help-open").addEventListener("click", () => showView("help"));
   $("help-back").addEventListener("click", () => showView(currentTab));
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && currentView === "help") showView(currentTab);
+    if (event.key !== "Escape") return;
+    if (versionOpen()) setVersionOpen(false, true);
+    else if (currentView === "help") showView(currentTab);
   });
-  $("mtp-connect").addEventListener("click", mtpConnect);
-  $("mtp-disconnect").addEventListener("click", mtpDisconnect);
-  $("mtp-refresh").addEventListener("click", () => mtpLoad());
+  $("version-toggle").addEventListener("click", (event) => {
+    event.stopPropagation();
+    setVersionOpen(!versionOpen());
+  });
+  // A click anywhere outside the popover closes it.
+  document.addEventListener("click", (event) => {
+    if (versionOpen() && !$("version-popover").contains(event.target as Node)) setVersionOpen(false);
+  });
+  await mtpBrowser.initMtpBrowser({ isActive: () => currentView === "mtp" });
   renderTabs();
   $("help-issues").addEventListener("click", () => call("open_link", { target: "issues" }));
   $("help-repo").addEventListener("click", () => call("open_link", { target: "repo" }));
   $("help-log").addEventListener("click", () => call("reveal_log_file"));
   getVersion()
-    .then((version) => ($("app-version").textContent = `v${version}`))
+    .then((version) => {
+      $("version-text").textContent = versionLabel(version, __BUILD_DATE__, import.meta.env.DEV);
+      $("app-version").textContent = versionLabel(version, __BUILD_DATE__, import.meta.env.DEV);
+    })
     .catch(() => undefined);
   $("env-copy").addEventListener("click", () => navigator.clipboard.writeText(state.env?.hint ?? ""));
 
   const dropZone = $("drop-zone");
   await getCurrentWebview().onDragDropEvent(({ payload }) => {
-    const hovering = payload.type === "enter" || payload.type === "over";
+    // A drop goes to the tab on screen: the Install queue, or the open console folder.
+    if (currentView === "mtp") {
+      mtpBrowser.handleDrop(payload.type, payload.type === "drop" ? payload.paths : []);
+      return;
+    }
+    const onInstall = currentView === "home";
+    const hovering = onInstall && (payload.type === "enter" || payload.type === "over");
     dropZone.classList.toggle("border-accent", hovering && !isRunning());
     dropZone.classList.toggle("bg-accent/5", hovering && !isRunning());
-    if (payload.type === "drop") addPaths(payload.paths);
+    if (payload.type === "drop" && onInstall) addPaths(payload.paths);
   });
 
   await listen<DbiEventEnvelope>("dbi-event", ({ payload }) => handleDbiEvent(payload));

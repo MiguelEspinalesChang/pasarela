@@ -34,11 +34,32 @@ Thanks for helping! Pasarela is a community project that gives Mac users a simpl
 - The maintainer (code owner) must approve the pull request.
 - Force pushes and branch deletion are blocked.
 
+## Releasing
+
+`package.json` holds the app version; Tauri reads it, and `pnpm release` keeps the Cargo files
+in step. Every release also raises the macOS build number (`bundle.macOS.bundleVersion`), so a
+new DMG replaces the installed app. Never change the bundle identifier (`dev.pasarela.app`).
+
+```sh
+pnpm release --dry-run   # show the next version, change nothing
+pnpm release             # 1.0.0-beta.2 -> 1.0.0-beta.3, then build the app and DMG
+pnpm release patch       # also: minor, major, or an explicit version such as 1.1.0-beta.1
+pnpm release --no-build  # bump the version files only
+```
+
+The script never commits. If the build fails, fix it and run `pnpm tauri build`; do not bump
+again.
+
 ## Project layout
 
 - `src-tauri/resources/dbi_server.py` holds the USB protocol adapter. Changes here need fake-device tests in `tests/python/`.
 - `src-tauri/src/` holds the Rust core.
-- `index.html` and `src/` hold the UI. Pose and state logic lives in `src/mascot.ts`, with tests in `tests/ui/`.
+- `src-tauri/src/mtp.rs` (commands) and `mtp_files.rs` (upload, download, delete, move) hold the MTP explorer; tests run against `mtp-rs`'s virtual device.
+- `index.html` and `src/` hold the UI, in three layers:
+  - `src/ui/`: DOM helpers (`$`, `el`, `formatBytes`) and the shared log.
+  - `src/components/`: presentational, reusable pieces (breadcrumbs, file list, dropdown, choice bar, progress, confirm button, toast, icons). They take data and callbacks, and never call Tauri.
+  - `src/features/`: containers that own state and call the Rust core, such as `mtp-browser.ts` (Browse SD). `src/main.ts` is the Install screen and app shell.
+- Pure logic (no DOM) lives in plain modules such as `src/mascot.ts`, `src/explorer.ts` and `src/version.ts`, with tests in `tests/ui/`.
 - `odd/` holds design notes and the specification.
 
 ## Reporting security issues
