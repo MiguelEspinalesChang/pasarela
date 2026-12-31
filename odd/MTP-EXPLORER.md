@@ -35,6 +35,11 @@ This is a prototype. Its first question is whether a Mac app can own the MTP dev
 | 2 | Users report DBI MTP dropping on Macs after ~1 s (the Mac charges from the console). | Test with different cables/ports; log every connect/disconnect. |
 | 3 | `mtp-rs` is pre-1.0; minors may break. | Pin `0.43` and keep the MTP code in one module. |
 | 4 | Storage and object handles are `u64`; JS numbers lose precision above 2^53. | Send handles to the UI as strings. |
+| 5 | The Python watcher used to read the serial of any console-vendor device on every scan. | Fixed: it claims and reads only a console in DBIbackend mode (`device_item` in `dbi_server.py`). |
+| 6 | **Accepted risk (upstream):** `mtp-rs` buffers one data container up to the length the device declares (~4 GB max), so a malicious USB device could exhaust memory. | Needs physical access with a fake device. Report upstream to `mtp-rs`; revisit before a stable release. |
+| 7 | Slow or huge folders could block the app. | Listings stop at 2,000 entries and after 30 s, can be cancelled by Disconnect, and the UI says when a list is partial. |
+| 8 | Second audit (Codex): replace deleted the old file before the new one had its name; an open Replace question could apply to another folder; Delete stayed armed when the selection grew; handles from another volume skipped the read-only check; Disconnect was ignored while busy; a failed refresh left a stale screen; download could replace a file created meanwhile. | Fixed with tests: backup-rename swap with rollback, answers bound to connection + volume + folder, disarm on selection change, `storage_id` checked before every change, cancel-then-disconnect, refresh errors surface, hard-link publish that never replaces. |
+| 9 | Download folders could be swapped for a link by another program running as the same user, between our check and the write. | Narrowed (new folders made one by one, links refused on the way) and accepted: such a program can already write anywhere the user can. A full fix needs descriptor-relative file APIs. |
 
 ## Phases
 
@@ -45,6 +50,7 @@ This is a prototype. Its first question is whether a Mac app can own the MTP dev
 - [x] Rust: `mtp_connect`, `mtp_list`, `mtp_disconnect` commands with `mtp-rs`.
 - [x] UI: Browse view — connect, pick a storage, open folders, go up, see sizes.
 - [x] Friendly error for exclusive access (`ptpcamerad`).
+- [x] Codex audit fixes: bounded and cancellable listings, partial-list warning, `CloseSession` on failed connect and on quit, watcher leaves MTP consoles alone, tab focus.
 - [ ] **Hardware check on the real console** (the go/no-go for the whole feature).
 
 ### Phase 2 — Transfers (after a successful hardware check)

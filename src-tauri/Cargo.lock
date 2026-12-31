@@ -2218,6 +2218,8 @@ dependencies = [
 name = "pasarela"
 version = "1.0.0-beta.2"
 dependencies = [
+ "bytes",
+ "futures",
  "mtp-rs",
  "rfd",
  "serde",
@@ -2225,6 +2227,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]
